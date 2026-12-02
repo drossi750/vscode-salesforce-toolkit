@@ -1,5 +1,14 @@
 # Change Log
 
+## 1.4.4
+
+* Fix all open Dependabot advisories (npm audit: 0 vulnerabilities)
+  - brace-expansion override bumped to 5.1.2
+  - serialize-javascript override bumped to 7.1.4
+  - minimatch / glob pinned to patched versions for mocha
+* Upgraded dev tooling: `mocha` 12, `glob` 15, `@vscode/test-electron` 3 (needed for VS Code 1.148+)
+* Test script uses `--ui tdd` (mocha 12 argument parsing)
+
 ## 1.4.3
 
 * Fix all GitHub security advisories:
