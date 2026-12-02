@@ -50,13 +50,13 @@ suite('Utilities Test Suite', () => {
     });
 
     // TS-UTIL-005: Variable resolving to undefined
-    test('Template micro-engine — undefined variable becomes string "undefined"', () => {
+    test('Template micro-engine — undefined variable becomes empty string', () => {
         const tmpDir = path.join(__dirname, '..', '..', '..', 'resources', 'test');
         const tmpFile = path.join(tmpDir, 'undef_var.html');
         fs.writeFileSync(tmpFile, '<span>${missing}</span>');
         try {
             const result = utilities.loadFromTemplate(tmpFile, {});
-            assert.ok(result.includes('undefined'));
+            assert.equal(result, '<span></span>');
         } finally {
             fs.unlinkSync(tmpFile);
         }
@@ -122,7 +122,7 @@ suite('Utilities Test Suite', () => {
             ]
         }));
         try {
-            const result = utilities.getDefaultPackageDirectory();
+            const result = utilities.getDefaultPackageDirectory(path.dirname(tmpFile));
             assert.equal(result, 'force-app');
         } finally {
             if (original !== null) { fs.writeFileSync(tmpFile, original); }
@@ -142,7 +142,7 @@ suite('Utilities Test Suite', () => {
             ]
         }));
         try {
-            const result = utilities.getDefaultPackageDirectory();
+            const result = utilities.getDefaultPackageDirectory(path.dirname(tmpFile));
             assert.equal(result, 'pkg-b');
         } finally {
             if (original !== null) { fs.writeFileSync(tmpFile, original); }
@@ -158,12 +158,48 @@ suite('Utilities Test Suite', () => {
             packageDirectories: [{ path: 'force-app' }]
         }));
         try {
-            const result = utilities.getDefaultPackageDirectory();
+            const result = utilities.getDefaultPackageDirectory(path.dirname(tmpFile));
             assert.equal(result, undefined);
         } finally {
             if (original !== null) { fs.writeFileSync(tmpFile, original); }
             else { fs.unlinkSync(tmpFile); }
         }
+    });
+
+    // F-12: robust reading of sfdx-project.json
+    test('getDefaultPackageDirectory — missing, invalid or malformed file returns undefined without throwing', () => {
+        const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'sftk-'));
+        try {
+            assert.strictEqual(utilities.getDefaultPackageDirectory(dir), undefined, 'missing file');
+            fs.writeFileSync(path.join(dir, 'sfdx-project.json'), '{ not json');
+            assert.strictEqual(utilities.getDefaultPackageDirectory(dir), undefined, 'invalid json');
+            fs.writeFileSync(path.join(dir, 'sfdx-project.json'), JSON.stringify({ packageDirectories: [null, { path: 5, default: true }] }));
+            assert.strictEqual(utilities.getDefaultPackageDirectory(dir), undefined, 'non string path');
+            fs.writeFileSync(path.join(dir, 'sfdx-project.json'), JSON.stringify({}));
+            assert.strictEqual(utilities.getDefaultPackageDirectory(dir), undefined, 'no packageDirectories');
+        } finally {
+            fs.unlinkSync(path.join(dir, 'sfdx-project.json'));
+            fs.rmdirSync(dir);
+        }
+    });
+
+    // F-03 / F-09: templates escape values and never evaluate code
+    test('Template micro-engine — values are HTML escaped and placeholders are not evaluated', () => {
+        const tmpFile = path.join(__dirname, '..', '..', '..', 'resources', 'test', 'escape_var.html');
+        fs.writeFileSync(tmpFile, '<i title="${a}">${b}</i>${c}');
+        try {
+            const result = utilities.loadFromTemplate(tmpFile, { a: '"><script>x</script>', b: '<b>', c: utilities.raw('<hr>') });
+            assert.strictEqual(result, '<i title="&quot;&gt;&lt;script&gt;x&lt;/script&gt;">&lt;b&gt;</i><hr>');
+        } finally {
+            fs.unlinkSync(tmpFile);
+        }
+    });
+
+    // F-04: the logging channel never receives credentials
+    test('log — masks credentials before writing to the output channel', () => {
+        const appendStub = sandbox.stub(utilities.loggingChannel, 'appendLine');
+        utilities.log('{"accessToken":"00D5g000001AbCdEFG!AQEAQsecrettokensecrettoken"}');
+        assert.ok(!String(appendStub.firstCall.args[0]).includes('secrettoken'));
     });
 
     // TS-UTIL-017: promptAndShowErrorLog — user clicks Show Logs

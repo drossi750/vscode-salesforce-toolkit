@@ -18,7 +18,8 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as utilities from './utilities';
-import {ErrorStatus, OrgInfo, OrgListResult} from "./interfaces";
+import {OrgInfo, OrgListResult} from "./interfaces";
+import * as sfcli from "./sfcli";
 
 const hubIcon = '../resources/org.png';
 const sbxIcon = '../resources/sbx.png';
@@ -81,78 +82,79 @@ export class OrgDataProvider implements vscode.TreeDataProvider<Org> {
      * Pre-removes the given org from the treeview, while waiting the refresh operation in the background.
      */
     async removeFromTree(org: Org): Promise<void> {
-        this.orgList.splice(this.orgList.indexOf(org), 1);
+        // The org may be a different object with the same username (e.g. coming from the info panel)
+        const isSame = (o: Org) => o === org || o.username === org.username;
+        this.orgList = this.orgList.filter(o => !isSame(o));
+        this.scratchOrgs = this.scratchOrgs.filter(o => !isSame(o));
         this.refresh();
     }
 
-    populateOrgList(): void {
-        const cp = require('child_process');
+    async populateOrgList(): Promise<void> {
         const showExpired = vscode.workspace.getConfiguration().get('sftk.showExpiredScratchOrgs');
-        let command = `sf org list ${showExpired ? '--all' : ''} --json`;
+        const args = ['org', 'list', ...(showExpired ? ['--all'] : []), '--json'];
         let mediaPath = path.join(this.extensionPath, 'dist');
-        utilities.loggingChannel.appendLine(command);
+        utilities.log(sfcli.formatCommand(args));
         let iconBuilder: IconBuilder = new IconBuilder(mediaPath);
-        cp.exec(command, { cwd: this.workspaceRoot }, (err: string, stdout: string, stderr: string) => {
-            if (err) {
-                let errorStatus: ErrorStatus = JSON.parse(stderr);
-                vscode.window.showErrorMessage(errorStatus.message);
-                utilities.loggingChannel.appendLine(errorStatus.message);
-            } else {
-                utilities.loggingChannel.appendLine('Org list retrieved');
-                this.orgList = [];
-                this.scratchOrgs = [];
-                this.defaultDevHub = undefined;
-                let orgs: OrgListResult = JSON.parse(stdout);
-                orgs.result.nonScratchOrgs.forEach(s => {
-                    let o: Org = new Org(s, mediaPath, {
-                        command: 'sftk.showOrgInfo',
-                        title: 'Show Org Info',
-                        arguments: [s]
-                    });
-                    if (s.isDevHub) {
-                        o.type = Org.Type.DEV_HUB;
-                        o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.DEVHUB);
-                        o.position = 1;
-                        o.isDefault = s.isDefaultDevHubUsername;
-                        o.collapsibleState = vscode.TreeItemCollapsibleState.Expanded;
-                        if (o.isDefault) {
-                            this.defaultDevHub = o;
-                        }
-                    } else {
-                        o.type = Org.Type.SANDBOX;
-                        o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SANDBOX);
-                        o.position = 5;
-                    }
-                    o.updateContextValue();
-                    this.orgList.push(o);
+        const result = await sfcli.run(args, { cwd: this.workspaceRoot });
+        const orgs = result.error ? undefined : sfcli.parseJsonSafe<OrgListResult>(result.stdout);
+        if (result.error || !orgs || !Array.isArray(orgs.result?.nonScratchOrgs) || !Array.isArray(orgs.result?.scratchOrgs)) {
+            const message = sfcli.cliErrorMessage(result, 'Unable to read the org list from the Salesforce CLI.');
+            vscode.window.showErrorMessage(message);
+            utilities.log(message);
+        } else {
+            utilities.log('Org list retrieved');
+            this.orgList = [];
+            this.scratchOrgs = [];
+            this.defaultDevHub = undefined;
+            orgs.result.nonScratchOrgs.forEach(s => {
+                let o: Org = new Org(s, mediaPath, {
+                    command: 'sftk.showOrgInfo',
+                    title: 'Show Org Info',
+                    arguments: [s]
                 });
-                orgs.result.scratchOrgs.forEach(s => {
-                    let o: Org = new Org(s, mediaPath, {
-                        command: 'sftk.showOrgInfo',
-                        title: 'Show Org Info',
-                        arguments: [s]
-                    });
-                    o.type = Org.Type.SCRATCH;
-                    if (s.isExpired) {
-                        o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH_EXPIRED);
-                        o.position = 10;
-                        o.isDefault = false;
-                    } else if (s.defaultMarker === '(U)') {
-                        o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH_DEFAULT);
-                        o.position = 20;
-                        o.isDefault = true;
-                    } else {
-                        o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH);
-                        o.position = 15;
-                        o.isDefault = false;
+                if (s.isDevHub) {
+                    o.type = Org.Type.DEV_HUB;
+                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.DEVHUB);
+                    o.position = 1;
+                    o.isDefault = s.isDefaultDevHubUsername;
+                    o.collapsibleState = vscode.TreeItemCollapsibleState.Expanded;
+                    if (o.isDefault) {
+                        this.defaultDevHub = o;
                     }
-                    o.updateContextValue();
-                    this.scratchOrgs.push(o);
+                } else {
+                    o.type = Org.Type.SANDBOX;
+                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SANDBOX);
+                    o.position = 5;
+                }
+                o.updateContextValue();
+                this.orgList.push(o);
+            });
+            orgs.result.scratchOrgs.forEach(s => {
+                let o: Org = new Org(s, mediaPath, {
+                    command: 'sftk.showOrgInfo',
+                    title: 'Show Org Info',
+                    arguments: [s]
                 });
-            }
-            this.orgList.sort((a, b) => (a.position > b.position ? 1 : -1));
-            this.refresh();
-        });
+                o.type = Org.Type.SCRATCH;
+                if (s.isExpired) {
+                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH_EXPIRED);
+                    o.position = 10;
+                    o.isDefault = false;
+                } else if (s.defaultMarker === '(U)') {
+                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH_DEFAULT);
+                    o.position = 20;
+                    o.isDefault = true;
+                } else {
+                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH);
+                    o.position = 15;
+                    o.isDefault = false;
+                }
+                o.updateContextValue();
+                this.scratchOrgs.push(o);
+            });
+        }
+        this.orgList.sort((a, b) => (a.position > b.position ? 1 : -1));
+        this.refresh();
     }
 
     /**

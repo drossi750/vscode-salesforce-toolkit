@@ -1,5 +1,20 @@
 # Change Log
 
+## Unreleased
+
+Security hardening (full review: command injection, token exposure, XSS, packaging):
+
+* **No more shell**: every Salesforce CLI call goes through a single `execFile`-based runner (`sfcli.ts`); arguments are never interpreted by a shell. Inputs coming from webviews, `sfdx-project.json`, config file names and CLI output are validated first (alias, username, package directory, duration, SOQL, limit, format)
+* **REST explorer** can only call `https://<org instance>/services/...` (same origin, method allow-list, 30 s timeout, 5 MB cap) so the OAuth token can no longer be sent to another host
+* **Webviews**: all values are HTML-escaped by default, strict Content-Security-Policy with nonces, no inline scripts/handlers/styles, no `innerHTML`; deploy/retrieve results are sent to the results panel as data instead of being interpolated into HTML; removed `eval` from the template engine
+* **Secrets**: access tokens, frontdoor links and `sf org display` output are no longer written to the output channel (all logging is redacted); the token is no longer embedded in the page and is fetched only when "Show" is clicked
+* The extension declares that it does not support untrusted/virtual workspaces
+* Webview messages are validated on the host; scratch-only and admin-only actions are enforced host side; Deploy from the info panel (and overwrite options) now ask for confirmation
+* Fixes: CLI errors that are not JSON no longer throw (and no longer leave progress notifications spinning); the default package directory is read from the workspace root; deleting an org no longer removes the wrong entry from the tree; API version "latest" is compared numerically; message listeners are disposed with the panel
+* Packaging: `.kiro/` and other local-only files are excluded from the VSIX; `npm run check:package` fails if they come back
+* Tooling: exact dependency versions, `file-loader` moved to devDependencies, unused `renderjson` dependency removed (a vendored copy is shipped), CI workflow with audit gate, Dependabot config for npm and GitHub Actions
+* Behavior changes to be aware of: scratch org duration must be 1-30 days, aliases must start with a letter/digit, only `SELECT` queries are accepted in the SOQL tool, config files must be `*.json`; on Windows arguments containing `"`, `%` or line breaks are refused
+
 ## 1.4.4
 
 * Fix all open Dependabot advisories (npm audit: 0 vulnerabilities)

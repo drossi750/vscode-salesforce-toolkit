@@ -23,9 +23,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="${csp}">
     <title>Org ID ${orgInfo.orgId}</title>
     <link rel="stylesheet" href="${cssFile}" />
-    <script type="text/javascript" src="${renderjsonFile}"></script>
+    <script nonce="${nonce}" type="text/javascript" src="${renderjsonFile}"></script>
 </head>
 
 <body>
@@ -66,7 +67,7 @@
                     <td>Alias</td>
                     <td>
                         <input type="text" value="${orgInfo.alias}" class="input-field text-left" id="orgAlias" />&nbsp;
-                        <button class="button" onclick="setAlias()">💾</button>
+                        <button class="button" data-action="setAlias">💾</button>
                     </td>
                 </tr>
                 ${scratchOrgInfoFragment}
@@ -75,12 +76,12 @@
                     <td colspan="3">
                         <span class="hidden wrapit" id="accessToken">
                             <textarea class="input-field text-left" readonly rows="5" cols="80"
-                                id="accessTokenTextArea">${orgInfo.accessToken}</textarea>
+                                id="accessTokenTextArea"></textarea>
                             <br />
-                            <button class="button" onclick="copyToClipboard('#accessTokenTextArea');">📋 Copy to
+                            <button class="button" data-action="copy" data-target="#accessTokenTextArea">📋 Copy to
                                 Clipboard</button>
                         </span>
-                        <span id="showTokenButton"><button class="button" onclick="showAccessToken();">👁
+                        <span id="showTokenButton"><button class="button" data-action="showAccessToken">👁
                                 Show</button></span>
                     </td>
                 </tr>
@@ -102,11 +103,11 @@
                 <span class="inline-block">
                     <span class="top-label">Standard Org Actions</span>
                     <span class="inline-block">
-                        <button class="button" onclick="executeCommand('open');">🌐 Open</button>&nbsp;
-                        <button class="button" onclick="executeCommand('setup');">⚙️ Setup</button>&nbsp;
-                        <button class="button" onclick="executeCommand('deploymentStatus');">☁ Deployment
+                        <button class="button" data-action="command" data-command="open">🌐 Open</button>&nbsp;
+                        <button class="button" data-action="command" data-command="setup">⚙️ Setup</button>&nbsp;
+                        <button class="button" data-action="command" data-command="deploymentStatus">☁ Deployment
                             Status</button>&nbsp;
-                        <button class="button" onclick="executeCommand('logout');">✘ Logout</button>&nbsp;
+                        <button class="button" data-action="command" data-command="logout">✘ Logout</button>&nbsp;
                     </span>
                 </span>
             </div>
@@ -150,14 +151,14 @@
                 <span class="inline-block">
                     <span class="top-label">SOQL Query</span>
                     <textarea class="input-field text-left" rows="15" cols="80" id="queryTextArea"></textarea><br />
-                    <button class="button" onclick="executeQuery('#queryTextArea', '#queryResultsTextArea');">⚡
+                    <button class="button" data-action="executeQuery">⚡
                         Execute</button>
                 </span>
                 <span class="inline-block">
                     <span class="top-label">Results</span>
                     <textarea class="input-field text-left" readonly rows="15" cols="80"
                         id="queryResultsTextArea"></textarea><br />
-                    <button class="button" onclick="copyToClipboard('#queryResultsTextArea');">📋 Copy to
+                    <button class="button" data-action="copy" data-target="#queryResultsTextArea">📋 Copy to
                         Clipboard</button>
                 </span>
             </div>
@@ -181,17 +182,17 @@
                 <span class="inline-block">
                     <span class="top-label">Method</span>
                     <div class="switch-field">
-                        <input type="radio" id="radio-get" name="restMethod" value="GET" onclick="hideRestBody()"
+                        <input type="radio" id="radio-get" name="restMethod" value="GET" data-action="hideRestBody"
                             checked />
                         <label for="radio-get">GET</label>
-                        <input type="radio" id="radio-post" name="restMethod" value="POST" onclick="showRestBody()" />
+                        <input type="radio" id="radio-post" name="restMethod" value="POST" data-action="showRestBody" />
                         <label for="radio-post">POST</label>
-                        <input type="radio" id="radio-put" name="restMethod" value="PUT" onclick="showRestBody()" />
+                        <input type="radio" id="radio-put" name="restMethod" value="PUT" data-action="showRestBody" />
                         <label for="radio-put">PUT</label>
-                        <input type="radio" id="radio-patch" name="restMethod" value="PATCH" onclick="showRestBody()" />
+                        <input type="radio" id="radio-patch" name="restMethod" value="PATCH" data-action="showRestBody" />
                         <label for="radio-patch">PATCH</label>
                         <input type="radio" id="radio-delete" name="restMethod" value="DELETE"
-                            onclick="hideRestBody()" />
+                            data-action="hideRestBody" />
                         <label for="radio-delete">DELETE</label>
                     </div>
                 </span>
@@ -204,8 +205,8 @@
                 </span>
                 <span class=" inline-block left-margin">
                     <span class="inline-block">
-                        <button class="button" onclick="executeRestCall();">⚡ Execute</button>&nbsp;
-                        <button class="button" onclick="clearRestResults();">🗑 Clear Results</button>
+                        <button class="button" data-action="executeRestCall">⚡ Execute</button>&nbsp;
+                        <button class="button" data-action="clearRestResults">🗑 Clear Results</button>
                     </span>
                 </span>
             </div>
@@ -224,7 +225,7 @@
         </span>
     </details>
     <!-- END of REST API block-->
-    <script async type="text/javascript" src="${jsFile}"></script>
+    <script nonce="${nonce}" async type="text/javascript" src="${jsFile}"></script>
 </body>
 
 </html>

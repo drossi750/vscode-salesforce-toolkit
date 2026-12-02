@@ -18,7 +18,9 @@
 import * as vscode from 'vscode';
 import * as utilities from './utilities';
 import {Org, OrgDataProvider} from './orgdataprovider';
-import {DeploymentResult, ErrorStatus, OrgInfo, OrgListResult} from './interfaces';
+import {DeploymentResult, OrgInfo, OrgListResult} from './interfaces';
+import * as sfcli from './sfcli';
+import {isSafeAlias, isSafeConfigFileName, isSafeRelativePath, isSafeUsername, parseBoundedInt} from './validators';
 import {OrgInfoPanel} from './orginfopanel';
 
 export var _extensionPath: string;
@@ -99,104 +101,88 @@ export function getOrgDataProvider() {
 }
 
 /**
+ * Returns the validated username of the org, or shows an error and returns undefined.
+ */
+function validUsername(org: { username: string }): string | undefined {
+    if (isSafeUsername(org?.username)) {
+        return org.username;
+    }
+    vscode.window.showErrorMessage('The org username has an unexpected format and cannot be used with the Salesforce CLI.');
+    return undefined;
+}
+
+/**
+ * Runs an sf CLI command in the workspace root, logging the (redacted) command line.
+ */
+async function runSf(args: string[]): Promise<sfcli.SfResult> {
+    utilities.log(sfcli.formatCommand(args));
+    return sfcli.run(args, {cwd: utilities.getWorkspaceRoot()});
+}
+
+/**
  * Create a new Scratch Org from. Requires user input.
  */
 function createScratch(): (...args: any[]) => any {
     return async () => {
-        const timeout = vscode.workspace.getConfiguration().get('sftk.scratchOrgTimeoutOnCreate');
+        const timeout = parseBoundedInt(vscode.workspace.getConfiguration().get('sftk.scratchOrgTimeoutOnCreate'), 1, 120) ?? 5;
         const scratchOrgConfigFiles = await vscode.workspace.findFiles('config/*', '', 5);
-        let configFiles: string[] = [];
-        if (scratchOrgConfigFiles !== null) {
-            scratchOrgConfigFiles.forEach(f => {
-                let configFile = f.path.substring(f.path.lastIndexOf('/') + 1);
-                configFiles.push(configFile);
-            });
-            let configFile = await selectConfigFile(configFiles);
-            if (configFile === null || configFile === undefined || configFile === '') {
+        const configFiles: string[] = (scratchOrgConfigFiles || [])
+            .map(f => f.path.substring(f.path.lastIndexOf('/') + 1))
+            .filter(isSafeConfigFileName);
+        if (configFiles.length === 0) {
+            utilities.log('No scratch org configuration files found.');
+            vscode.window.showInformationMessage('No scratch org definition files (*.json) found in the config/ folder.');
+            return;
+        }
+        const configFile = await selectConfigFile(configFiles);
+        if (!configFile) {
+            return;
+        }
+
+        let alias: string | undefined;
+        while (alias === undefined) {
+            const input = await utilities.promptUserInput('Scratch Org Alias');
+            if (!input) {
                 return;
             }
-            let alias;
-            let aliasProvided = false;
-
-            while (!aliasProvided) {
-                alias = await utilities.promptUserInput('Scratch Org Alias');
-                if (alias === null || alias === undefined || alias === '') {
-                    return;
-                }
-                alias = alias.replace(/[^A-Za-z0-9-]/g, "_");
-                let orgByAlias = orgDataProvider.getOrgByAlias(alias);
-                if (orgByAlias !== undefined) {
-                    vscode.window.showErrorMessage(`Alias ${alias} is already in use for '${orgByAlias.username}'.`);
-                } else {
-                    aliasProvided = true;
-                }
-            }
-
-            let durationDays = await utilities.promptUserInput('Duration (in days)');
-            if (durationDays === null || durationDays === undefined || durationDays === '') {
-                return;
-            }
-            let cp = require('child_process');
-            const command = `sf org create scratch -f config/${configFile} -a ${alias} -y ${durationDays} --json -w ${timeout}`;
-            utilities.loggingChannel.appendLine(command);
-
-            vscode.window.withProgress({
-                location: vscode.ProgressLocation.Notification,
-                title: `Creating Scratch Org from config/${configFile}`,
-                cancellable: true
-            }, (_progress, _token) => {
-                var p = new Promise<void>(resolve => {
-                    cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, stdout: string, stderr: string) => {
-                        if (err) {
-                            let errorStatus: ErrorStatus = JSON.parse(stderr);
-                            utilities.loggingChannel.appendLine(errorStatus.message);
-                            resolve();
-                            utilities.promptAndShowErrorLog("Error during Scratch Org creation.");
-                        } else {
-                            let result: OrgListResult = JSON.parse(stdout);
-                            utilities.loggingChannel.appendLine('' + result.status);
-                            orgDataProvider.populateOrgList();
-                            resolve();
-                            utilities.promptAndShowInfoLog("Scratch Org created successfully.");
-                        }
-                    });
-                });
-                return p;
-            });
-        } else {
-            utilities.loggingChannel.appendLine('No scratch org configuration files found.');
-        }
-    };
-}
-
-/**
- * Deletes the ScratchOrgInfo entries for the given user, which are not retrieved with the sf org list command.
- * NOTE: if a developer uses two different machines to create scratch orgs, this will delete orgs used in the other machine!
- * May be mitigated by introducing an additional check on last used day (e.g. delete only those older than 3 days or so).
- *
- * EXPERIMENTAL FEATURE - NOT YET ACTIVATED
- */
-async function purgeOrphanedScratchOrgs() {
-    return async () => {
-        const purgeActivated = vscode.workspace.getConfiguration().get('sftk.purgeUnlinkedScratchOrgs');
-        if (purgeActivated) {
-            orgDataProvider.populateOrgList();
-            const devHub = orgDataProvider.getDefaultDevHub();
-            if (devHub) {
-                const cp = require('child_process');
-                let command = `sf data query -o ${devHub.username} -q "SELECT Id,LoginUrl,SignupUsername FROM ScratchOrgInfo WHERE Status != 'Deleted' AND SignupEmail = ${devHub.username}" --json`;
-                utilities.loggingChannel.appendLine(command);
-                await cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, stdout: string, stderr: string) => {
-                    if (err) {
-                        let errorStatus: ErrorStatus = JSON.parse(stderr);
-                        vscode.window.showErrorMessage(errorStatus.message);
-                        utilities.loggingChannel.appendLine(errorStatus.message);
-                    } else {
-                        utilities.loggingChannel.appendLine('' + stdout);
-                    }
-                });
+            const candidate = input.replace(/[^A-Za-z0-9-]/g, '_');
+            const orgByAlias = orgDataProvider.getOrgByAlias(candidate);
+            if (!isSafeAlias(candidate)) {
+                vscode.window.showErrorMessage('The alias must start with a letter or a digit and be at most 80 characters long.');
+            } else if (orgByAlias !== undefined) {
+                vscode.window.showErrorMessage(`Alias ${candidate} is already in use for '${orgByAlias.username}'.`);
+            } else {
+                alias = candidate;
             }
         }
+
+        const durationInput = await utilities.promptUserInput('Duration (in days)');
+        if (!durationInput) {
+            return;
+        }
+        const durationDays = parseBoundedInt(durationInput, 1, 30);
+        if (durationDays === undefined) {
+            vscode.window.showErrorMessage('The duration must be a whole number of days between 1 and 30.');
+            return;
+        }
+
+        const args = ['org', 'create', 'scratch', '-f', `config/${configFile}`, '-a', alias, '-y', String(durationDays), '--json', '-w', String(timeout)];
+        await vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: `Creating Scratch Org from config/${configFile}`,
+            cancellable: true
+        }, async (_progress, _token) => {
+            const result = await runSf(args);
+            if (result.error) {
+                utilities.log(sfcli.cliErrorMessage(result, 'Scratch Org creation failed.'));
+                utilities.promptAndShowErrorLog('Error during Scratch Org creation.');
+            } else {
+                const parsed = sfcli.parseJsonSafe<OrgListResult>(result.stdout);
+                utilities.log('' + parsed?.status);
+                orgDataProvider.populateOrgList();
+                utilities.promptAndShowInfoLog('Scratch Org created successfully.');
+            }
+        });
     };
 }
 
@@ -216,65 +202,65 @@ export async function executeLocalTests(orgInfo: OrgInfo): Promise<void> {
  * @param testOnly whether to execute a real deployment or just simulate one
  */
 export async function executeDeployment(orgInfo: OrgInfo, testOnly: boolean): Promise<void> {
-    let userChoice: string | undefined = await vscode.window.showWarningMessage(`Execution of Test or Deployment on a shared sandbox will impact the queue.\nThis may have side effects CI/CD systems using that org. Are you sure you want to proceed?`, {modal: true}, 'Yes');
-    if (userChoice === 'Yes') {
-        let operationTitle = `${testOnly ? 'Unit Test' : 'Deployment'} -> ${orgInfo.alias ? orgInfo.alias : orgInfo.orgId}`;
-        vscode.window.withProgress({
-            location: vscode.ProgressLocation.Notification,
-            title: operationTitle,
-            cancellable: false
-        }, (_progress, _token) => {
-            var p = new Promise<void>(resolve => {
-                utilities.loggingChannel.appendLine(`Executing RunLocalTests on org ${orgInfo.orgId} with user ${orgInfo.username}`);
-                _progress.report({message: `Executing ${testOnly ? 'Unit Test' : 'Deployment'}...`});
-                let cp = require('child_process');
-                const packageDirectory = utilities.getDefaultPackageDirectory();
-                let command = `sf project deploy start -d ${packageDirectory} -l RunLocalTests -o ${orgInfo.username} ${testOnly ? '-c' : ''} -w 90 --json`;
-                utilities.loggingChannel.appendLine(command);
-                cp.exec(command, (err: string, stdout: string, stderr: string) => {
-                    if (err) {
-                        let errorStatus: ErrorStatus = JSON.parse(stderr);
-                        utilities.loggingChannel.appendLine(errorStatus.message);
-                        resolve();
-                        utilities.promptAndShowErrorLog("Error during Unit Test execution: Check logs.");
-                    } else {
-                        try {
-                            let result: DeploymentResult = JSON.parse(stdout);
-                            utilities.loggingChannel.appendLine('Test execution: ' + result.result.status);
-                            utilities.promptAndShowInfoLog(`Unit Tests result: ${result.result.status}`);
-                        } catch (exc) {
-                            utilities.promptAndShowErrorLog("Error during JSON output parsing.");
-                            utilities.loggingChannel.appendLine(stdout);
-                        }
-                        resolve();
-                    }
-                });
-            });
-            return p;
-        });
+    const userChoice: string | undefined = await vscode.window.showWarningMessage(`Execution of Test or Deployment on a shared sandbox will impact the queue.\nThis may have side effects CI/CD systems using that org. Are you sure you want to proceed?`, {modal: true}, 'Yes');
+    if (userChoice !== 'Yes') {
+        return;
     }
+    const username = validUsername(orgInfo);
+    if (!username) {
+        return;
+    }
+    const packageDirectory = utilities.getDefaultPackageDirectory();
+    if (!isSafeRelativePath(packageDirectory)) {
+        vscode.window.showErrorMessage(`No valid default package directory found in ${utilities.sfdxProjectFile}.`);
+        return;
+    }
+    const operationTitle = `${testOnly ? 'Unit Test' : 'Deployment'} -> ${orgInfo.alias ? orgInfo.alias : orgInfo.orgId}`;
+    const args = ['project', 'deploy', 'start', '-d', packageDirectory, '-l', 'RunLocalTests', '-o', username, ...(testOnly ? ['-c'] : []), '-w', '90', '--json'];
+    await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification,
+        title: operationTitle,
+        cancellable: false
+    }, async (_progress, _token) => {
+        utilities.log(`Executing RunLocalTests on org ${orgInfo.orgId} with user ${orgInfo.username}`);
+        _progress.report({message: `Executing ${testOnly ? 'Unit Test' : 'Deployment'}...`});
+        const result = await runSf(args);
+        if (result.error) {
+            utilities.log(sfcli.cliErrorMessage(result, 'Deployment failed.'));
+            utilities.promptAndShowErrorLog('Error during Unit Test execution: Check logs.');
+            return;
+        }
+        const parsed = sfcli.parseJsonSafe<DeploymentResult>(result.stdout);
+        if (parsed?.result?.status === undefined) {
+            utilities.promptAndShowErrorLog('Error during JSON output parsing.');
+            utilities.log(result.stdout);
+            return;
+        }
+        utilities.log('Test execution: ' + parsed.result.status);
+        utilities.promptAndShowInfoLog(`Unit Tests result: ${parsed.result.status}`);
+    });
 }
 
 /**
  * Delete a Scratch Org. May require input.
  */
 async function deleteScratch(org: Org): Promise<void> {
-    let userChoice: string | undefined = await vscode.window.showWarningMessage(`Are you sure you want to delete the org ${org.alias} [${org.username}]?`, {modal: true}, 'Delete');
+    const username = validUsername(org);
+    if (!username) {
+        return;
+    }
+    const userChoice: string | undefined = await vscode.window.showWarningMessage(`Are you sure you want to delete the org ${org.alias} [${org.username}]?`, {modal: true}, 'Delete');
     if (userChoice === 'Delete') {
-        utilities.loggingChannel.appendLine(`Deleted ${org.username}`);
-        let cp = require('child_process');
-        const command = `sf org delete scratch --target-org ${org.username} -p --json`;
-        utilities.loggingChannel.appendLine(command);
+        utilities.log(`Deleted ${org.username}`);
         await orgDataProvider.removeFromTree(org);
-        await cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, _stdout: string, stderr: string) => {
-            if (err) {
-                vscode.window.showErrorMessage(`Error during deletion of Scratch Org '${org.username}'.`);
-                utilities.loggingChannel.appendLine(stderr);
-            } else {
-                vscode.window.showInformationMessage(`Scratch Org '${org.username}' deleted.`);
-                orgDataProvider.populateOrgList();
-            }
-        });
+        const result = await runSf(['org', 'delete', 'scratch', '--target-org', username, '-p', '--json']);
+        if (result.error) {
+            vscode.window.showErrorMessage(`Error during deletion of Scratch Org '${org.username}'.`);
+            utilities.log(result.stderr);
+        } else {
+            vscode.window.showInformationMessage(`Scratch Org '${org.username}' deleted.`);
+            orgDataProvider.populateOrgList();
+        }
     }
 }
 
@@ -283,20 +269,16 @@ async function deleteScratch(org: Org): Promise<void> {
  */
 function purgeScratchOrgs(): (...args: any[]) => any {
     return async () => {
-        let userChoice: string | undefined = await vscode.window.showWarningMessage(`This action will disconnect the scratch orgs marked as expired. Do you want to proceed?`, {modal: true}, 'Yes');
+        const userChoice: string | undefined = await vscode.window.showWarningMessage(`This action will disconnect the scratch orgs marked as expired. Do you want to proceed?`, {modal: true}, 'Yes');
         if (userChoice === 'Yes') {
-            let cp = require('child_process');
-            const command = `sf org list --clean --json`;
-            utilities.loggingChannel.appendLine(command);
-            await cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, _stdout: string, stderr: string) => {
-                if (err) {
-                    vscode.window.showErrorMessage(`Error during cleanup of expired Scratch Orgs.`);
-                    utilities.loggingChannel.appendLine(stderr);
-                } else {
-                    vscode.window.showInformationMessage(`Expired Scratch Orgs purged.`);
-                    orgDataProvider.populateOrgList();
-                }
-            });
+            const result = await runSf(['org', 'list', '--clean', '--json']);
+            if (result.error) {
+                vscode.window.showErrorMessage(`Error during cleanup of expired Scratch Orgs.`);
+                utilities.log(result.stderr);
+            } else {
+                vscode.window.showInformationMessage(`Expired Scratch Orgs purged.`);
+                orgDataProvider.populateOrgList();
+            }
         }
     };
 }
@@ -305,16 +287,15 @@ function purgeScratchOrgs(): (...args: any[]) => any {
  * Open the org selected in the browser
  */
 async function openOrg(org: Org, path?: string): Promise<void> {
-    let cp = require('child_process');
-    const openPath = path ? `--path ${path}` : '';
-    const command = `sf org open -o ${org.username} ${openPath}`;
-    utilities.loggingChannel.appendLine(command);
-    await cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, _stdout: string, stderr: string) => {
-        if (err) {
-            vscode.window.showErrorMessage(`Error opening Org '${org.username}'.`);
-            utilities.loggingChannel.appendLine(stderr);
-        }
-    });
+    const username = validUsername(org);
+    if (!username) {
+        return;
+    }
+    const result = await runSf(['org', 'open', '-o', username, ...(path ? ['--path', path] : [])]);
+    if (result.error) {
+        vscode.window.showErrorMessage(`Error opening Org '${org.username}'.`);
+        utilities.log(result.stderr);
+    }
 }
 
 
@@ -322,55 +303,66 @@ async function openOrg(org: Org, path?: string): Promise<void> {
  * Logout from the selected org
  */
 async function logout(org: Org): Promise<void> {
-    let cp = require('child_process');
-    const command = `sf org logout --no-prompt --target-org ${org.username}`;
-    utilities.loggingChannel.appendLine(command);
-    await cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, _stdout: string, stderr: string) => {
-        if (err) {
-            vscode.window.showErrorMessage(`Error during logout for '${org.username}'.`);
-            utilities.loggingChannel.appendLine(stderr);
-        } else {
-            utilities.loggingChannel.appendLine(_stdout);
-            OrgInfoPanel.disposeIfVisible();
-            orgDataProvider.populateOrgList();
-        }
-    });
+    const username = validUsername(org);
+    if (!username) {
+        return;
+    }
+    const result = await runSf(['org', 'logout', '--no-prompt', '--target-org', username]);
+    if (result.error) {
+        vscode.window.showErrorMessage(`Error during logout for '${org.username}'.`);
+        utilities.log(result.stderr);
+    } else {
+        utilities.log(result.stdout);
+        OrgInfoPanel.disposeIfVisible();
+        orgDataProvider.populateOrgList();
+    }
+}
+
+/**
+ * Value to pass to `sf config set`: the alias when it is safe to use, otherwise the username.
+ */
+function configTarget(org: Org): string | undefined {
+    const username = validUsername(org);
+    if (!username) {
+        return undefined;
+    }
+    return isSafeAlias(org.alias) ? org.alias : username;
 }
 
 /**
  * Set the scratch org selected as default org
  */
 export async function setScratch(org: Org): Promise<void> {
-    let cp = require('child_process');
-    const command = `sf config set target-org=${org.alias ? org.alias : org.username}`;
-    utilities.loggingChannel.appendLine(command);
+    const target = configTarget(org);
+    if (!target) {
+        return;
+    }
     await orgDataProvider.setNewDefault(org);
-    await cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, stdout: string, stderr: string) => {
-        if (err) {
-            vscode.window.showErrorMessage(`Error setting default scratch org '${org.username}'.`);
-            utilities.loggingChannel.appendLine(stderr);
-        }
-        utilities.loggingChannel.appendLine(stdout);
-        orgDataProvider.populateOrgList();
-    });
+    const result = await runSf(['config', 'set', `target-org=${target}`]);
+    if (result.error) {
+        vscode.window.showErrorMessage(`Error setting default scratch org '${org.username}'.`);
+        utilities.log(result.stderr);
+    }
+    utilities.log(result.stdout);
+    orgDataProvider.populateOrgList();
 }
 
 /**
  * Set the Dev Hub selected as default Dev Hub org
  */
 async function setDevHub(org: Org): Promise<void> {
-    let cp = require('child_process');
-    const command = `sf config set target-dev-hub=${org.alias ? org.alias : org.username}`;
-    utilities.loggingChannel.appendLine(command);
+    const target = configTarget(org);
+    if (!target) {
+        return;
+    }
     await orgDataProvider.setNewDefault(org);
-    await cp.exec(command, {cwd: utilities.getWorkspaceRoot()}, (err: string, stdout: string, stderr: string) => {
-        if (err) {
-            vscode.window.showErrorMessage(`Error setting default dev hub '${org.username}'.`);
-            utilities.loggingChannel.appendLine(stderr);
-        }
-        utilities.loggingChannel.appendLine(stdout);
-        orgDataProvider.populateOrgList();
-    });
+    const result = await runSf(['config', 'set', `target-dev-hub=${target}`]);
+    if (result.error) {
+        vscode.window.showErrorMessage(`Error setting default dev hub '${org.username}'.`);
+        utilities.log(result.stderr);
+    }
+    utilities.log(result.stdout);
+    orgDataProvider.populateOrgList();
 }
 
 /**
@@ -384,7 +376,6 @@ async function showOrgInfo(orgInfo: OrgInfo): Promise<void> {
  * Select configuration file
  */
 export async function selectConfigFile(configFiles: string[] | Thenable<string[]>) {
-    let i = 0;
     const result = await vscode.window.showQuickPick(configFiles, {
         placeHolder: 'Scratch org configuration file...'
     });

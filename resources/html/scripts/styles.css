@@ -408,3 +408,7 @@ div.json-explorer {
     color: var(--vscode-editor-background);
 }
 
+
+.section-separator {
+    margin-top: 15px;
+}

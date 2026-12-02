@@ -28,6 +28,16 @@
 		"workspaceContains:sfdx-project.json"
 	],
 	"main": "./dist/extension.js",
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": false,
+			"description": "This extension runs Salesforce CLI commands using values read from the workspace (sfdx-project.json, config files). Trust the workspace to enable it."
+		},
+		"virtualWorkspaces": {
+			"supported": false,
+			"description": "The Salesforce CLI requires files on the local disk."
+		}
+	},
 	"contributes": {
 		"commands": [
 			{
@@ -191,35 +201,36 @@
 		"compile": "webpack --mode none",
 		"watch": "webpack --mode development --watch",
 		"pretest": "tsc -p ./",
-		"test": "mocha out/test/runtest.js --ui tdd"
-	},
-	"dependencies": {
-		"file-loader": "^6.2.0"
+		"test": "mocha out/test/runtest.js --ui tdd",
+		"test:unit": "tsc -p ./ && mocha out/test/unit/*.test.js --ui tdd",
+		"audit:gate": "npm audit --audit-level=moderate",
+		"check:package": "node scripts/check-package.js",
+		"release:check": "npm run audit:gate && npm test && npm run check:package"
 	},
 	"devDependencies": {
-		"@types/chai": "^4.2.1",
-		"@types/mocha": "^5.2.7",
-		"@types/node": "^12.11.7",
-		"@types/sinon": "^21.0.0",
-		"@types/vscode": "^1.40.0",
-		"@vscode/test-electron": "^3.1.0",
-		"chai": "^4.2.0",
-		"chai-as-promised": "^7.1.1",
-		"chai-subset": "^1.6.0",
-		"decache": "^4.5.1",
-		"dom-parser": "^0.1.6",
-		"glob": "^15.0.0",
-		"mocha": "^12.0.3",
-		"mocha-multi-reporters": "^1.5.1",
-		"nyc": "^15.0.1",
-		"reflect-metadata": "^0.1.1",
-		"renderjson": "^1.4.0",
-		"sinon": "^21.0.3",
-		"ts-loader": "^9.4.2",
-		"ts-node": "^8.8.2",
-		"typescript": "^5.0.4",
+		"@types/chai": "4.3.20",
+		"@types/mocha": "5.2.7",
+		"@types/node": "12.20.55",
+		"@types/sinon": "21.0.1",
+		"@types/vscode": "1.74.0",
+		"@vscode/test-electron": "3.1.0",
+		"chai": "4.5.0",
+		"chai-as-promised": "7.1.2",
+		"chai-subset": "1.6.0",
+		"decache": "4.6.2",
+		"dom-parser": "0.1.6",
+		"file-loader": "6.2.0",
+		"glob": "15.0.0",
+		"mocha": "12.0.3",
+		"mocha-multi-reporters": "1.5.2",
+		"nyc": "15.1.0",
+		"reflect-metadata": "0.1.14",
+		"sinon": "21.1.2",
+		"ts-loader": "9.6.2",
+		"ts-node": "8.10.2",
+		"typescript": "5.9.3",
 		"webpack": "5.105.0",
-		"webpack-cli": "^5.1.1"
+		"webpack-cli": "5.1.4"
 	},
 	"overrides": {
 		"serialize-javascript": "7.1.4",

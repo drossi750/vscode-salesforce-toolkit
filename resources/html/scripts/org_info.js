@@ -15,25 +15,37 @@
 // You should have received a copy of the GNU General Public License
 // along with vscode-salesforce-toolkit.  If not, see <http://www.gnu.org/licenses/>.
 
+// Strict CSP: no inline handlers or scripts. Actions are wired with data-action attributes and one delegated listener.
+// Everything received from the extension host is inserted with textContent / value, never as HTML.
 const vscode = acquireVsCodeApi();
 
 window.addEventListener('message', event => {
     const message = event.data;
+    if (!message || typeof message.command !== 'string') {
+        return;
+    }
     switch (message.command) {
         case 'showAccessLink':
             document.querySelector('#accessLinkTextArea').value = message.accessLinkUrl;
+            break;
+        case 'showAccessToken':
+            document.querySelector('#accessTokenTextArea').value = message.token;
+            document.querySelector('#accessToken').classList.remove('hidden');
+            document.querySelector('#showTokenButton').classList.add('hidden');
             break;
         case 'showQueryResults':
             document.querySelector('#queryResultsTextArea').value = message.data;
             break;
         case 'setRelease':
-            document.querySelector('#orgRelease').innerHTML = message.release;
-            document.querySelector('#apiVersion').innerHTML = message.apiVersion;
-            document.querySelector('#restCallUrl').value = message.restUrl;
+            document.querySelector('#orgRelease').textContent = message.release;
+            document.querySelector('#apiVersion').textContent = message.apiVersion;
+            if (message.restUrl) {
+                document.querySelector('#restCallUrl').value = message.restUrl;
+            }
             break;
         case 'showRestCallResults':
             renderjson.set_show_to_level(1);
-            document.querySelector('#restResults').innerHTML = '';
+            document.querySelector('#restResults').textContent = '';
             document.querySelector('#restResults').appendChild(
                 renderjson(message.body)
             );
@@ -41,13 +53,35 @@ window.addEventListener('message', event => {
     }
 });
 
+const actions = {
+    command: element => executeCommand(element.dataset.command),
+    source: element => {
+        const sourceOverwrite = document.querySelector('input[name="sourceOptions"]:checked').value;
+        vscode.postMessage({command: element.dataset.command, overwrite: sourceOverwrite});
+    },
+    copy: element => copyToClipboard(element.dataset.target),
+    setAlias: () => setAlias(),
+    showAccessToken: () => {
+        document.querySelector('#accessTokenTextArea').value = 'Loading...';
+        executeCommand('getAccessToken');
+    },
+    retrieveAccessLink: () => retrieveAccessLink(),
+    executeQuery: () => executeQuery('#queryTextArea', '#queryResultsTextArea'),
+    showRestBody: () => showRestBody(),
+    hideRestBody: () => hideRestBody(),
+    executeRestCall: () => executeRestCall(),
+    clearRestResults: () => clearRestResults()
+};
+
+document.addEventListener('click', event => {
+    const element = event.target.closest('[data-action]');
+    if (element && Object.prototype.hasOwnProperty.call(actions, element.dataset.action)) {
+        actions[element.dataset.action](element);
+    }
+});
+
 function executeCommand(cmd) {
     vscode.postMessage({command: cmd});
-}
-
-function showAccessToken() {
-    document.querySelector('#accessToken').classList.remove('hidden');
-    document.querySelector('#showTokenButton').classList.add('hidden');
 }
 
 function retrieveAccessLink() {
@@ -91,7 +125,11 @@ function hideRestBody() {
 
 function executeRestCall() {
     document.querySelector('#restResultsLabel').classList.remove('hidden');
-    document.querySelector('#restResults').innerHTML = '<span class="inline-block loader">Loading...</span>';
+    document.querySelector('#restResults').textContent = '';
+    const loader = document.createElement('span');
+    loader.className = 'inline-block loader';
+    loader.textContent = 'Loading...';
+    document.querySelector('#restResults').appendChild(loader);
     let relativeUrl = document.querySelector("#restCallUrl").value;
     let method = document.querySelector('input[name="restMethod"]:checked').value;
     vscode.postMessage({command: 'restCall', url: relativeUrl, method: method});
@@ -99,7 +137,7 @@ function executeRestCall() {
 
 function clearRestResults() {
     document.querySelector('#restResultsLabel').classList.add('hidden');
-    document.querySelector('#restResults').innerHTML = '';
+    document.querySelector('#restResults').textContent = '';
 }
 
 (function () {

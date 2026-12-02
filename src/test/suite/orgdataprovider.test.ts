@@ -28,14 +28,14 @@ function makeOrgInfo(overrides: Partial<OrgInfo> = {}): OrgInfo {
 
 function execResult(result: any) {
     return (...args: any[]) => {
-        const cb = typeof args[1] === 'function' ? args[1] : args[2];
+        const cb = args.find((a: any) => typeof a === 'function');
         if (typeof cb === 'function') { cb(null, JSON.stringify(result), ''); }
     };
 }
 
 function execError(message: string) {
     return (...args: any[]) => {
-        const cb = typeof args[1] === 'function' ? args[1] : args[2];
+        const cb = args.find((a: any) => typeof a === 'function');
         if (typeof cb === 'function') { cb('error', '', JSON.stringify({ message, commandName: 'org:list' })); }
     };
 }
@@ -49,7 +49,7 @@ suite('OrgDataProvider Test Suite', () => {
     setup(() => {
         sandbox = sinon.createSandbox();
         const cp = require('child_process');
-        cpExecStub = sandbox.stub(cp, 'exec').callsFake(execResult(emptyOrgList));
+        cpExecStub = sandbox.stub(cp, 'execFile').callsFake(execResult(emptyOrgList));
     });
 
     teardown(() => {
@@ -135,8 +135,8 @@ suite('OrgDataProvider Test Suite', () => {
 
         let capturedCmd = '';
         cpExecStub.callsFake((...args: any[]) => {
-            capturedCmd = args[0];
-            const cb = typeof args[1] === 'function' ? args[1] : args[2];
+            capturedCmd = args[1].join(' ');
+            const cb = args.find((a: any) => typeof a === 'function');
             if (typeof cb === 'function') { cb(null, JSON.stringify(emptyOrgList), ''); }
         });
 
@@ -150,8 +150,8 @@ suite('OrgDataProvider Test Suite', () => {
     test('populateOrgList — no --all when showExpiredScratchOrgs is false', async () => {
         let capturedCmd = '';
         cpExecStub.callsFake((...args: any[]) => {
-            capturedCmd = args[0];
-            const cb = typeof args[1] === 'function' ? args[1] : args[2];
+            capturedCmd = args[1].join(' ');
+            const cb = args.find((a: any) => typeof a === 'function');
             if (typeof cb === 'function') { cb(null, JSON.stringify(emptyOrgList), ''); }
         });
 

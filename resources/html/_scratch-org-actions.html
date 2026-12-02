@@ -17,13 +17,13 @@
  along with vscode-salesforce-toolkit.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<hr style="margin-top: 15px" />
+<hr class="section-separator" />
 <div class="container">
     <span class="inline-block">
         <span class="top-label">Scratch Org actions</span>
-        <button class="button" onclick="executeCommand('delete');">🗑 Delete Org</button>&nbsp;
-        <button class="button" onclick="sourceCommand('deploy');">⬆ Deploy source</button>&nbsp;
-        <button class="button" onclick="sourceCommand('retrieve');">⬇ Retrieve source</button>&nbsp;
+        <button class="button" data-action="command" data-command="delete">🗑 Delete Org</button>&nbsp;
+        <button class="button" data-action="source" data-command="deploy">⬆ Deploy source</button>&nbsp;
+        <button class="button" data-action="source" data-command="retrieve">⬇ Retrieve source</button>&nbsp;
     </span>
     <span class="inline-block left-margin">
         <span class="top-label">Source options</span>
@@ -37,10 +37,3 @@
         </span>
     </span>
 </div>
-
-<script>
-    function sourceCommand(command) {
-        var sourceOverwrite = document.querySelector('input[name="sourceOptions"]:checked').value;
-        vscode.postMessage({ command: command, overwrite: sourceOverwrite });
-    }
-</script>

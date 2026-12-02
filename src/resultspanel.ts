@@ -20,6 +20,8 @@ import * as path from 'path';
 import * as utilities from './utilities';
 import {getExtensionPath} from './extension';
 import {getContext} from './extension';
+import {buildCsp, createNonce} from './html';
+import {isPlainObject} from './validators';
 
 /**
  * Manages Results webpanels
@@ -29,6 +31,7 @@ export class ResultsPanel {
     public static readonly viewType = 'results';
     private readonly _panel: vscode.WebviewPanel;
     private _disposables: vscode.Disposable[] = [];
+    private readonly _results: string;
 
     /**
      * Entry point for instantiation
@@ -67,6 +70,7 @@ export class ResultsPanel {
      */
     private constructor(panel: vscode.WebviewPanel, operation: string, results: string) {
         this._panel = panel;
+        this._results = results;
 
         // Set the webview's initial html content
         this._panel.webview.html = this._getHtmlForWebview(this._panel.webview, operation, results);
@@ -86,7 +90,7 @@ export class ResultsPanel {
         );
 
         // Handle messages from the webview
-        this._panel.webview.onDidReceiveMessage(async message => this.processReceivedMessage(message), null, getContext().subscriptions);
+        this._panel.webview.onDidReceiveMessage(async message => this.processReceivedMessage(message), null, this._disposables);
 
     }
 
@@ -119,13 +123,17 @@ export class ResultsPanel {
      * @param operation the operation for which to show results
      * @param results the results (JSON) to render in the view
      */
-    private _getHtmlForWebview(webview: vscode.Webview, operation: string, results: string) {
+    private _getHtmlForWebview(webview: vscode.Webview, operation: string, _results: string) {
+        const script = (file: string) => webview.asWebviewUri(vscode.Uri.file(path.join(getExtensionPath(), 'resources', 'html', 'scripts', file))).toString();
+        const nonce = createNonce();
+        // The results are NOT interpolated into the HTML (they may contain org-controlled text): the webview asks for them.
         let varWrapper = {
-            cssFile: webview.asWebviewUri(vscode.Uri.file(path.join(getExtensionPath(), 'resources', 'html', 'scripts', 'styles.css'))),
-            renderjsonFile: webview.asWebviewUri(vscode.Uri.file(path.join(getExtensionPath(), 'resources', 'html', 'scripts', 'renderjson.js'))),
-            jsFile: webview.asWebviewUri(vscode.Uri.file(path.join(getExtensionPath(), 'resources', 'html', 'scripts', 'results_explorer.js'))),
-            operation: operation,
-            results: results
+            nonce: nonce,
+            csp: buildCsp(webview.cspSource, nonce),
+            cssFile: script('styles.css'),
+            renderjsonFile: script('renderjson.js'),
+            jsFile: script('results_explorer.js'),
+            operation: operation
         };
         return utilities.loadFromTemplate(path.join(getExtensionPath(), 'resources', 'html', 'results-explorer-template.html'), varWrapper);
     }
@@ -135,11 +143,11 @@ export class ResultsPanel {
      * Process messages sent from the Webview
      * @param message JSON Message from the Webview
      */
-    private async processReceivedMessage(message: any) {
-        switch (message.command) {
-            default:
-                utilities.loggingChannel.appendLine('NOT SUPPORTED');
-                return;
+    private async processReceivedMessage(message: unknown) {
+        if (isPlainObject(message) && message.command === 'ready') {
+            this._panel.webview.postMessage({ command: 'updateResults', results: this._results });
+            return;
         }
+        utilities.log('Ignored unsupported message from the webview.');
     }
 }

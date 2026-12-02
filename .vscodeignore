@@ -1,12 +1,26 @@
-.gitignore
-vsc-extension-quickstart.md
+# Only the compiled bundle (dist/), the webview resources, README, CHANGELOG and LICENSE belong in the published package.
+# Enforced by `npm run check:package`.
+.kiro/**
+.github/**
+.vscode/**
+.vscode-test/**
+.nyc_output/**
+coverage/**
+node_modules/**
+out/**
+src/**
+scripts/**
+**/*.ts
+**/*.map
 **/tsconfig.json
 **/tslint.json
-**/*.map
-**/*.ts
-.vscode
-node_modules
-out/
-src/
-tsconfig.json
+.gitignore
+.DS_Store
+*.swp
+*.vsix
+.env
+.env.*
+vsc-extension-quickstart.md
 webpack.config.js
+package-lock.json
+resources/test/**

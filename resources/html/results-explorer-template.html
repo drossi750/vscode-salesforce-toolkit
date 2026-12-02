@@ -23,9 +23,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="${csp}">
     <title>Results</title>
     <link rel="stylesheet" href="${cssFile}" />
-    <script type="text/javascript" src="${renderjsonFile}"></script>
+    <script nonce="${nonce}" type="text/javascript" src="${renderjsonFile}"></script>
 </head>
 
 <body>
@@ -37,12 +38,7 @@
         <span>
             <div class="container">
                 <span class="inline-block">
-                    <pre id="results" class="json-explorer">${results}</pre>
-                </span>
-                <span class="inline-block">
-                    <!--
-                    <button class="button" onclick="render()">Render</button>
-                    -->
+                    <pre id="results" class="json-explorer"></pre>
                 </span>
             </div>
         </span>
@@ -51,4 +47,4 @@
 
 </html>
 
-<script async type="text/javascript" src="${jsFile}"></script>
+<script nonce="${nonce}" async type="text/javascript" src="${jsFile}"></script>
