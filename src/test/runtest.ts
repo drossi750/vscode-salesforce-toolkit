@@ -33,7 +33,7 @@ async function main() {
                 '--disable-workspace-trust'
             ]
         });
-    } catch (err) {
+    } catch {
         console.error('Failed to run tests');
         process.exit(1);
     }

@@ -17,9 +17,9 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as utilities from './utilities';
-import {getExtensionPath} from './extension';
-import {getContext} from './extension';
+import {log} from './logger';
+import {loadFromTemplate} from './template';
+import {getExtensionPath} from './context';
 import {buildCsp, createNonce} from './html';
 import {isPlainObject} from './validators';
 
@@ -127,7 +127,7 @@ export class ResultsPanel {
         const script = (file: string) => webview.asWebviewUri(vscode.Uri.file(path.join(getExtensionPath(), 'resources', 'html', 'scripts', file))).toString();
         const nonce = createNonce();
         // The results are NOT interpolated into the HTML (they may contain org-controlled text): the webview asks for them.
-        let varWrapper = {
+        const varWrapper = {
             nonce: nonce,
             csp: buildCsp(webview.cspSource, nonce),
             cssFile: script('styles.css'),
@@ -135,7 +135,7 @@ export class ResultsPanel {
             jsFile: script('results_explorer.js'),
             operation: operation
         };
-        return utilities.loadFromTemplate(path.join(getExtensionPath(), 'resources', 'html', 'results-explorer-template.html'), varWrapper);
+        return loadFromTemplate(path.join(getExtensionPath(), 'resources', 'html', 'results-explorer-template.html'), varWrapper);
     }
 
 
@@ -148,6 +148,6 @@ export class ResultsPanel {
             this._panel.webview.postMessage({ command: 'updateResults', results: this._results });
             return;
         }
-        utilities.log('Ignored unsupported message from the webview.');
+        log('Ignored unsupported message from the webview.');
     }
 }

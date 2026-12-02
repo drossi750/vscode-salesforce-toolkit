@@ -20,7 +20,8 @@ import { EventEmitter } from 'events';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import * as vscode from 'vscode';
-import * as extension from '../../extension';
+import * as context from '../../context';
+import * as cliCommands from '../../cliCommands';
 import * as utilities from '../../utilities';
 import { OrgInfoPanel } from '../../orginfopanel';
 
@@ -52,7 +53,12 @@ function makeFakePanel() {
             return disposable;
         }
     };
-    const panel: any = { webview, visible: true, reveal() { }, dispose() { }, onDidDispose: () => ({ dispose() { } }), onDidChangeViewState: () => ({ dispose() { } }) };
+    const panel: any = {
+        webview, visible: true, reveal: sinon.spy(), dispose: sinon.spy(),
+        onDidDispose: (fn: any) => { state.disposeHandler = fn; return { dispose() { } }; },
+        onDidChangeViewState: (fn: any) => { state.viewStateHandler = fn; return { dispose() { } }; }
+    };
+    state.panel = panel;
     return { panel, state };
 }
 
@@ -60,6 +66,8 @@ suite('OrgInfoPanel Test Suite', () => {
     let sandbox: sinon.SinonSandbox;
     let execFileStub: sinon.SinonStub;
     let createPanelStub: sinon.SinonStub;
+    let refreshStub: sinon.SinonStub;
+    let providerStub: sinon.SinonStub;
     let httpsStub: sinon.SinonStub;
     let state: any;
     let panelHtml: () => string;
@@ -83,11 +91,11 @@ suite('OrgInfoPanel Test Suite', () => {
         config = {};
         createPanelStub = sandbox.stub(vscode.window, 'createWebviewPanel');
         sandbox.stub(vscode.workspace, 'getConfiguration').returns({ get: (k: string) => config[k] } as any);
-        sandbox.stub(extension, 'getExtensionPath').returns(REPO_ROOT);
+        sandbox.stub(context, 'getExtensionPath').returns(REPO_ROOT);
         contextSubscriptions = [];
-        sandbox.stub(extension, 'getContext').returns({ subscriptions: contextSubscriptions } as any);
-        sandbox.stub(extension, 'getOrgDataProvider').returns({ getOrgByUsername: () => undefined } as any);
-        sandbox.stub(extension, 'refreshOrgList');
+        sandbox.stub(context, 'getContext').returns({ subscriptions: contextSubscriptions } as any);
+        providerStub = sandbox.stub(context, 'getOrgDataProvider').returns({ getOrgByUsername: () => undefined } as any);
+        refreshStub = sandbox.stub(cliCommands, 'refreshOrgList');
         sandbox.stub(utilities, 'getWorkspaceRoot').returns('/tmp');
         execFileStub = sandbox.stub(require('child_process'), 'execFile').callsFake((...a: any[]) => {
             const cb = a[a.length - 1];
@@ -341,6 +349,121 @@ suite('OrgInfoPanel Test Suite', () => {
         assert.ok(execFileStub.notCalled);
         assert.strictEqual(state.posted.length, 4);
         state.posted.forEach((m: any) => assert.ok(m.body.error));
+    });
+
+    // ---------------------------------------------------------------- routing of the simple commands
+    test('simple commands are routed to the matching extension command with the org', async () => {
+        open();
+        const executeCommand = sandbox.stub(vscode.commands, 'executeCommand');
+        for (const command of ['open', 'setup', 'logout', 'deploymentStatus', 'delete']) {
+            await send({ command });
+        }
+        assert.deepStrictEqual(executeCommand.getCalls().map(c => c.args[0]),
+            ['sftk.openOrg', 'sftk.openOrgSetup', 'sftk.logout', 'sftk.openOrgDeploymentStatus', 'sftk.deleteScratch']);
+        executeCommand.getCalls().forEach(c => assert.strictEqual(c.args[1], OrgInfoPanel.currentPanel!['_orgInfo']));
+    });
+
+    test('admin commands run once enabled', async () => {
+        config['sftk.enableSysAdminActions'] = true;
+        open();
+        const warn = sandbox.stub(vscode.window, 'showWarningMessage').resolves(undefined as any);
+        await send({ command: 'runLocalTests' });
+        await send({ command: 'deploySpecific' });
+        assert.strictEqual(warn.callCount, 2, 'both reach the confirmation dialog of the deployment command');
+    });
+
+    // ---------------------------------------------------------------- alias: default scratch org and failures
+    function aliasProgress() {
+        sandbox.stub(vscode.window, 'withProgress').callsFake((async (_o: any, task: any) => task({ report() { } }, {})) as any);
+    }
+
+    test('setAlias — default scratch org: the tree item is renamed and re-selected as default', async () => {
+        open(makeOrgInfo({ alias: 'old', defaultMarker: '(U)' }));
+        aliasProgress();
+        const treeOrg: any = { alias: 'old', username: 'scratch@test.com' };
+        providerStub.returns({ getOrgByUsername: () => treeOrg });
+        const setScratch = sandbox.stub(cliCommands, 'setScratch').resolves();
+        await send({ command: 'setAlias', alias: 'fresh' });
+        assert.strictEqual(treeOrg.alias, 'fresh');
+        assert.ok(setScratch.calledOnceWith(treeOrg));
+        assert.ok(refreshStub.notCalled);
+        assert.strictEqual(OrgInfoPanel.currentPanel!['_orgInfo'].alias, 'fresh');
+    });
+
+    test('setAlias — default scratch org missing from the tree is reported', async () => {
+        open(makeOrgInfo({ alias: 'old', defaultMarker: '(U)' }));
+        aliasProgress();
+        const showError = sandbox.stub(vscode.window, 'showErrorMessage');
+        const setScratch = sandbox.stub(cliCommands, 'setScratch').resolves();
+        await send({ command: 'setAlias', alias: 'fresh' });
+        assert.ok(showError.calledOnce);
+        assert.ok(setScratch.notCalled);
+    });
+
+    test('setAlias — other orgs just refresh the tree; same alias is a no-op', async () => {
+        open(makeOrgInfo({ alias: 'same' }));
+        aliasProgress();
+        await send({ command: 'setAlias', alias: 'same' });
+        assert.ok(execFileStub.notCalled);
+        await send({ command: 'setAlias', alias: 'other' });
+        assert.ok(refreshStub.calledOnce);
+    });
+
+    test('setAlias — failures are reported by stage and the alias is not changed', async () => {
+        open(makeOrgInfo({ alias: 'old' }));
+        aliasProgress();
+        const showError = sandbox.stub(vscode.window, 'showErrorMessage');
+        execFileStub.callsFake((...a: any[]) => a[a.length - 1](new Error('x'), '', 'denied'));
+        await send({ command: 'setAlias', alias: 'fresh' });
+        assert.ok(String(showError.firstCall.args[0]).includes('unsetting'));
+        assert.strictEqual(cliCalls().length, 1, 'set is not attempted after a failed unset');
+        execFileStub.resetHistory();
+        execFileStub.callsFake((...a: any[]) => a[a.length - 1](a[1][1] === 'set' ? new Error('x') : null, '', 'denied'));
+        await send({ command: 'setAlias', alias: 'fresh' });
+        assert.ok(String(showError.secondCall.args[0]).includes('setting alias'));
+        assert.strictEqual(OrgInfoPanel.currentPanel!['_orgInfo'].alias, 'old');
+        assert.ok(refreshStub.notCalled);
+    });
+
+    // ---------------------------------------------------------------- panel lifecycle
+    test('createOrShow — same org reveals the existing panel, another org replaces it', () => {
+        const info = makeOrgInfo();
+        open(info);
+        const first = state.panel;
+        OrgInfoPanel.createOrShow(info);
+        assert.ok(first.reveal.calledOnce);
+        assert.strictEqual(createPanelStub.callCount, 1);
+        open(makeOrgInfo({ username: 'other@test.com' }));
+        assert.ok(first.dispose.calledOnce, 'previous panel is disposed');
+        assert.strictEqual(createPanelStub.callCount, 2);
+    });
+
+    test('becoming visible again re-renders the page with a fresh nonce', () => {
+        open();
+        const before = /nonce="(\w+)"/.exec(panelHtml())![1];
+        state.panel.webview.html = '';
+        state.viewStateHandler();
+        const after = /nonce="(\w+)"/.exec(panelHtml())![1];
+        assert.notStrictEqual(before, after);
+        state.panel.webview.html = '';
+        state.panel.visible = false;
+        state.viewStateHandler();
+        assert.strictEqual(panelHtml(), '', 'hidden panels are not re-rendered');
+    });
+
+    test('closing the panel disposes it and stops all webview messaging', async () => {
+        open();
+        state.disposeHandler();
+        assert.ok(state.panel.dispose.calledOnce);
+        await send({ command: 'fetchReleaseVersion' });
+        assert.strictEqual(state.posted.length, 0);
+    });
+
+    test('disposeIfVisible — closes the current panel and is safe without one', () => {
+        OrgInfoPanel.disposeIfVisible();
+        open();
+        OrgInfoPanel.disposeIfVisible();
+        assert.ok(state.panel.dispose.calledOnce);
     });
 
     // ---------------------------------------------------------------- lifecycle

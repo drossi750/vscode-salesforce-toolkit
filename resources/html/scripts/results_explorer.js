@@ -31,7 +31,7 @@ function render(text) {
     let parsed;
     try {
         parsed = JSON.parse(text);
-    } catch (e) {
+    } catch {
         target.textContent = text;
         return;
     }

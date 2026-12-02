@@ -33,7 +33,7 @@ export function resolveRestUrl(instanceUrl: unknown, userPath: unknown): UrlReso
     let base: URL;
     try {
         base = new URL(instanceUrl);
-    } catch (e) {
+    } catch {
         return { ok: false, reason: 'Instance URL is not valid.' };
     }
     if (base.protocol !== 'https:' || base.username !== '' || base.password !== '') {
@@ -42,13 +42,15 @@ export function resolveRestUrl(instanceUrl: unknown, userPath: unknown): UrlReso
     if (typeof userPath !== 'string' || userPath.length === 0 || userPath.length > MAX_PATH_LENGTH) {
         return { ok: false, reason: 'URL path is missing or too long.' };
     }
+    // control characters are rejected on purpose (header/URL smuggling)
+    // eslint-disable-next-line no-control-regex
     if (!userPath.startsWith('/') || userPath.startsWith('//') || /[\\\s\u0000-\u001f\u007f]/.test(userPath)) {
         return { ok: false, reason: 'URL must be a path starting with a single "/" (e.g. /services/data/).' };
     }
     let url: URL;
     try {
         url = new URL(userPath, base);
-    } catch (e) {
+    } catch {
         return { ok: false, reason: 'URL path is not valid.' };
     }
     if (url.origin !== base.origin || url.username !== '' || url.password !== '') {

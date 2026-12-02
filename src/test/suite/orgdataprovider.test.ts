@@ -122,7 +122,7 @@ suite('OrgDataProvider Test Suite', () => {
         const showErrorStub = sandbox.stub(vscode.window, 'showErrorMessage');
         cpExecStub.callsFake(execError('CLI failed'));
 
-        const provider = new OrgDataProvider('/tmp', '/tmp/ext');
+        new OrgDataProvider('/tmp', '/tmp/ext');
         await new Promise(r => setTimeout(r, 50));
         assert.ok(showErrorStub.calledWith('CLI failed'));
     });
@@ -308,6 +308,29 @@ suite('OrgDataProvider Test Suite', () => {
         const orgInfo = makeOrgInfo();
         const org = new Org(orgInfo, '/tmp');
         assert.equal(provider.getTreeItem(org), org);
+    });
+
+    // Star marker: the default Dev Hub is flagged in the tree (the check used to run before isDefault was set, so it never matched)
+    test('default Dev Hub shows the star marker; other orgs do not', async () => {
+        const hub1 = makeOrgInfo({ isDevHub: true, isDefaultDevHubUsername: true, orgId: '00D_H1', username: 'hub1@test.com', alias: 'hub1' });
+        const hub2 = makeOrgInfo({ isDevHub: true, isDefaultDevHubUsername: false, orgId: '00D_H2', username: 'hub2@test.com', alias: 'hub2' });
+        const sbx = makeOrgInfo({ orgId: '00D_S', username: 'sbx@test.com', alias: 'sbx' });
+        const scratch = makeOrgInfo({ orgId: '00D_SC', username: 'scr@test.com', alias: 'scr', devHubOrgId: '00D_H1', devHubUsername: 'hub1@test.com', defaultMarker: '(U)' });
+        cpExecStub.callsFake(execResult({ status: 0, result: { nonScratchOrgs: [hub1, hub2, sbx], scratchOrgs: [scratch] } }));
+        const provider = new OrgDataProvider('/tmp', '/tmp/ext');
+        await new Promise(r => setTimeout(r, 50));
+        const top = await provider.getChildren();
+        const byUser = (u: string) => top.find(o => o.username === u)!;
+        assert.strictEqual(byUser('hub1@test.com').description, '⭐ [hub1@test.com]');
+        assert.strictEqual(byUser('hub2@test.com').description, '[hub2@test.com]');
+        assert.strictEqual(byUser('sbx@test.com').description, '[sbx@test.com]');
+        const scratchItem = (await provider.getChildren(byUser('hub1@test.com')))[0];
+        assert.strictEqual(scratchItem.description, '[scr@test.com]', 'scratch orgs use the colour of the icon, not a star');
+
+        // choosing another default Dev Hub moves the star immediately, before the CLI refresh returns
+        await provider.setNewDefault(byUser('hub2@test.com'));
+        assert.strictEqual(byUser('hub1@test.com').description, '[hub1@test.com]');
+        assert.strictEqual(byUser('hub2@test.com').description, '⭐ [hub2@test.com]');
     });
 
     // Regression: removeFromTree(org) used splice(indexOf(org)) which removed the LAST entry when the org was not in the list

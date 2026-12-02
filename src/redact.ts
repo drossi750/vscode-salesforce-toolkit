@@ -24,7 +24,7 @@ const RULES: Array<[RegExp, string]> = [
     // query-string style secrets (frontdoor.jsp?sid=...)
     [/(\b(?:sid|access_token|refresh_token)=)[^&\s"']+/gi, '$1[REDACTED]'],
     // Authorization header values
-    [/\b(OAuth|Bearer)\s+[A-Za-z0-9._~+\/!=-]{8,}/gi, '$1 [REDACTED]'],
+    [/\b(OAuth|Bearer)\s+[A-Za-z0-9._~+/!=-]{8,}/gi, '$1 [REDACTED]'],
     // sfdx auth url
     [/force:\/\/[^\s"']+/gi, 'force://[REDACTED]'],
     // raw Salesforce session ids: 00Dxxxxxxxxxxxx!token

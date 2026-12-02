@@ -6,7 +6,7 @@ const { execFileSync } = require('child_process');
 const FORBIDDEN = [
     /^\.kiro\//, /^\.github\//, /^\.vscode\//, /^\.vscode-test\//, /^\.nyc_output\//, /^coverage\//,
     /^src\//, /^out\//, /^scripts\//, /^node_modules\//, /\.ts$/, /\.map$/, /(^|\/)\.env(\.|$)/, /\.vsix$/,
-    /(^|\/)\.DS_Store$/, /^package-lock\.json$/, /^resources\/test\//
+    /(^|\/)\.DS_Store$/, /^package-lock\.json$/, /^resources\/test\//, /^eslint\.config\.js$/, /^coverage\//
 ];
 const REQUIRED = ['package.json', 'dist/extension.js', 'README.md', 'LICENSE'];
 

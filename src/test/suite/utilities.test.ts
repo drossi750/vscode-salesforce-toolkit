@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as utilities from '../../utilities';
+import { ResultsPanel } from '../../resultspanel';
 
 suite('Utilities Test Suite', () => {
     let sandbox: sinon.SinonSandbox;
@@ -18,9 +19,9 @@ suite('Utilities Test Suite', () => {
 
     // TS-UTIL-001 / TS-UTIL-002: Simple and nested variable substitution
     test('Template micro-engine — simple and nested vars', () => {
-        var DomParser = require('dom-parser');
+        const DomParser = require('dom-parser');
         const templateFile = path.join(__dirname, '..', '..', '..', 'resources', 'test', 'template.html');
-        let varWrapper = {
+        const varWrapper = {
             var1: 'VAR1_CONTENT',
             var2: {
                 value1: 'VAR2_VALUE1_CONTENT',
@@ -28,8 +29,8 @@ suite('Utilities Test Suite', () => {
             }
         };
         const templateContent = utilities.loadFromTemplate(templateFile, varWrapper);
-        var parser = new DomParser();
-        var htmlDoc = parser.parseFromString(templateContent, 'text/html');
+        const parser = new DomParser();
+        const htmlDoc = parser.parseFromString(templateContent, 'text/html');
         assert.equal(htmlDoc.getElementById('value1').textContent, varWrapper.var1);
         assert.equal(htmlDoc.getElementById('value2').textContent, varWrapper.var2.value1);
         assert.equal(htmlDoc.getElementById('value3').textContent, varWrapper.var2.value2);
@@ -89,7 +90,7 @@ suite('Utilities Test Suite', () => {
         try {
             const extension = utilities.getExtension();
             assert.equal(extension?.id, utilities.extensionId);
-        } catch (e) {
+        } catch {
             // Extension not found in test host — acceptable in CI
             assert.ok(true);
         }
@@ -202,9 +203,37 @@ suite('Utilities Test Suite', () => {
         assert.ok(!String(appendStub.firstCall.args[0]).includes('secrettoken'));
     });
 
+    // Notifications that open the results panel only when the user asks for it
+    test('promptAndShowErrorResultsPanel / InfoResultsPanel — open the panel only on "Show Results"', async () => {
+        const open = sandbox.stub(ResultsPanel, 'createOrShow');
+        const error = sandbox.stub(vscode.window, 'showErrorMessage').resolves('Show Results' as any);
+        const info = sandbox.stub(vscode.window, 'showInformationMessage').resolves('Show Results' as any);
+        await utilities.promptAndShowErrorResultsPanel('failed', 'sf x', '{"e":1}');
+        await utilities.promptAndShowInfoResultsPanel('done', 'sf y', '{"i":1}');
+        assert.deepStrictEqual(open.getCalls().map(c => c.args), [['sf x', '{"e":1}'], ['sf y', '{"i":1}']]);
+        open.resetHistory();
+        error.resolves('Close' as any);
+        info.resolves(undefined as any);
+        await utilities.promptAndShowErrorResultsPanel('failed', 'sf x', '{}');
+        await utilities.promptAndShowInfoResultsPanel('done', 'sf y', '{}');
+        assert.ok(open.notCalled);
+    });
+
+    test('getWorkspaceRoot — without an open folder returns an empty string and logs it', () => {
+        sandbox.stub(vscode.workspace, 'workspaceFolders').value(undefined);
+        const append = sandbox.spy(utilities.loggingChannel, 'appendLine');
+        assert.strictEqual(utilities.getWorkspaceRoot(), '');
+        assert.ok(append.calledWithMatch('No active workspace'));
+    });
+
+    test('getWorkspaceRoot — returns the first folder', () => {
+        sandbox.stub(vscode.workspace, 'workspaceFolders').value([{ uri: vscode.Uri.file('/work/a') }, { uri: vscode.Uri.file('/work/b') }]);
+        assert.strictEqual(utilities.getWorkspaceRoot(), vscode.Uri.file('/work/a').fsPath);
+    });
+
     // TS-UTIL-017: promptAndShowErrorLog — user clicks Show Logs
     test('promptAndShowErrorLog — shows logs when user clicks Show Logs', async () => {
-        const showStub = sandbox.stub(vscode.window, 'showErrorMessage').resolves('Show Logs' as any);
+        sandbox.stub(vscode.window, 'showErrorMessage').resolves('Show Logs' as any);
         const logShowStub = sandbox.stub(utilities.loggingChannel, 'show');
         await utilities.promptAndShowErrorLog('test error');
         assert.ok(logShowStub.calledOnce);
@@ -228,7 +257,7 @@ suite('Utilities Test Suite', () => {
 
     // TS-UTIL-017 variant: promptAndShowInfoLog
     test('promptAndShowInfoLog — shows logs when user clicks Show Logs', async () => {
-        const showStub = sandbox.stub(vscode.window, 'showInformationMessage').resolves('Show Logs' as any);
+        sandbox.stub(vscode.window, 'showInformationMessage').resolves('Show Logs' as any);
         const logShowStub = sandbox.stub(utilities.loggingChannel, 'show');
         await utilities.promptAndShowInfoLog('test info');
         assert.ok(logShowStub.calledOnce);

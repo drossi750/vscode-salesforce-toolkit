@@ -1,5 +1,15 @@
 # Change Log
 
+## Unreleased
+
+* New extension icon: the heart is replaced by two lightning bolts (Marketplace icon and activity bar icon)
+* **SFTK: Delete Scratch-Org** from the Command Palette now works: pick one of your scratch orgs (it used to show a placeholder message)
+* The default Dev Hub is flagged with a star in the Orgs Explorer (the marker never showed before)
+* Code quality: shared state moved to `context.ts`, CLI commands to `cliCommands.ts`, Org Info logic split into small services (`src/orginfo/`), no more circular imports, no `any` in the extension code, strict `noUnusedLocals`/`noUnusedParameters`
+* Removed unused files (`tslint.json`, `resources/sample_vscode.css`)
+* Tooling: ESLint (`npm run lint`), coverage report with thresholds (`npm run coverage`, now ~99% lines incl. the webview scripts), jsdom tests for the webview scripts, architecture tests (import cycles, pure modules, size limits); `release:check` runs lint + coverage; CI runs the same
+* README and documentation updated (requirements, limits, security model, development commands)
+
 ## 1.5.1
 
 * REST API explorer: the request body is now sent for POST, PUT and PATCH (it was ignored before). It must be valid JSON of at most 1 MB; it is ignored for GET and DELETE

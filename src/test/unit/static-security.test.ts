@@ -95,7 +95,7 @@ suite('Static security guard-rails (unit)', () => {
         assert.ok(!/User detail retrieved/.test(panel));
         assert.ok(!/Generated \$\{/.test(panel));
         for (const f of sourceFiles) {
-            assert.ok(!/loggingChannel\.appendLine/.test(read(path.relative(root, f))) || path.basename(f) === 'utilities.ts', `${f}: use utilities.log (redacting)`);
+            assert.ok(!/loggingChannel\.appendLine/.test(read(path.relative(root, f))) || path.basename(f) === 'logger.ts', `${f}: use log() from logger.ts (redacting)`);
         }
     });
 

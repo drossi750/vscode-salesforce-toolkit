@@ -41,8 +41,8 @@ export interface OrgInfo {
 export interface OrgListResult {
     status: number;
     result: {
-        nonScratchOrgs: [OrgInfo];
-        scratchOrgs: [OrgInfo];
+        nonScratchOrgs: OrgInfo[];
+        scratchOrgs: OrgInfo[];
     };
 }
 export interface UserDetailResult {

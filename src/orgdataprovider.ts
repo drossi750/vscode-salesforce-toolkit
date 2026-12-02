@@ -62,6 +62,13 @@ export class OrgDataProvider implements vscode.TreeDataProvider<Org> {
         }
     }
 
+    /**
+     * Returns all the scratch orgs currently known (expired ones only when 'showExpiredScratchOrgs' is on).
+     */
+    getScratchOrgs(): Org[] {
+        return this.scratchOrgs.slice();
+    }
+
     getDefaultDevHub(): Org | undefined {
         return this.defaultDevHub;
     }
@@ -73,6 +80,7 @@ export class OrgDataProvider implements vscode.TreeDataProvider<Org> {
         this.orgList.forEach(o => {
             if (org.type === o.type) {
                 o.isDefault = org.username === o.username;
+                o.updateContextValue();
             }
         });
         this.refresh();
@@ -92,9 +100,7 @@ export class OrgDataProvider implements vscode.TreeDataProvider<Org> {
     async populateOrgList(): Promise<void> {
         const showExpired = vscode.workspace.getConfiguration().get('sftk.showExpiredScratchOrgs');
         const args = ['org', 'list', ...(showExpired ? ['--all'] : []), '--json'];
-        let mediaPath = path.join(this.extensionPath, 'dist');
         utilities.log(sfcli.formatCommand(args));
-        let iconBuilder: IconBuilder = new IconBuilder(mediaPath);
         const result = await sfcli.run(args, { cwd: this.workspaceRoot });
         const orgs = result.error ? undefined : sfcli.parseJsonSafe<OrgListResult>(result.stdout);
         if (result.error || !orgs || !Array.isArray(orgs.result?.nonScratchOrgs) || !Array.isArray(orgs.result?.scratchOrgs)) {
@@ -103,58 +109,53 @@ export class OrgDataProvider implements vscode.TreeDataProvider<Org> {
             utilities.log(message);
         } else {
             utilities.log('Org list retrieved');
-            this.orgList = [];
-            this.scratchOrgs = [];
-            this.defaultDevHub = undefined;
-            orgs.result.nonScratchOrgs.forEach(s => {
-                let o: Org = new Org(s, mediaPath, {
-                    command: 'sftk.showOrgInfo',
-                    title: 'Show Org Info',
-                    arguments: [s]
-                });
-                if (s.isDevHub) {
-                    o.type = Org.Type.DEV_HUB;
-                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.DEVHUB);
-                    o.position = 1;
-                    o.isDefault = s.isDefaultDevHubUsername;
-                    o.collapsibleState = vscode.TreeItemCollapsibleState.Expanded;
-                    if (o.isDefault) {
-                        this.defaultDevHub = o;
-                    }
-                } else {
-                    o.type = Org.Type.SANDBOX;
-                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SANDBOX);
-                    o.position = 5;
-                }
-                o.updateContextValue();
-                this.orgList.push(o);
-            });
-            orgs.result.scratchOrgs.forEach(s => {
-                let o: Org = new Org(s, mediaPath, {
-                    command: 'sftk.showOrgInfo',
-                    title: 'Show Org Info',
-                    arguments: [s]
-                });
-                o.type = Org.Type.SCRATCH;
-                if (s.isExpired) {
-                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH_EXPIRED);
-                    o.position = 10;
-                    o.isDefault = false;
-                } else if (s.defaultMarker === '(U)') {
-                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH_DEFAULT);
-                    o.position = 20;
-                    o.isDefault = true;
-                } else {
-                    o.iconPath = iconBuilder.getIconFor(IconBuilder.Type.SCRATCH);
-                    o.position = 15;
-                    o.isDefault = false;
-                }
-                o.updateContextValue();
-                this.scratchOrgs.push(o);
-            });
+            this.loadOrgs(orgs);
         }
         this.orgList.sort((a, b) => (a.position > b.position ? 1 : -1));
         this.refresh();
+    }
+
+    /**
+     * Replaces the tree content with the orgs returned by the CLI.
+     */
+    private loadOrgs(orgs: OrgListResult) {
+        const mediaPath = path.join(this.extensionPath, 'dist');
+        const icons = new IconBuilder(mediaPath);
+        const newOrg = (info: OrgInfo) => new Org(info, mediaPath, { command: 'sftk.showOrgInfo', title: 'Show Org Info', arguments: [info] });
+        this.orgList = [];
+        this.scratchOrgs = [];
+        this.defaultDevHub = undefined;
+        orgs.result.nonScratchOrgs.forEach(info => {
+            const org = newOrg(info);
+            if (info.isDevHub) {
+                org.type = Org.Type.DEV_HUB;
+                org.iconPath = icons.getIconFor(IconBuilder.Type.DEVHUB);
+                org.position = 1;
+                org.isDefault = info.isDefaultDevHubUsername;
+                org.collapsibleState = vscode.TreeItemCollapsibleState.Expanded;
+                if (org.isDefault) {
+                    this.defaultDevHub = org;
+                }
+            } else {
+                org.type = Org.Type.SANDBOX;
+                org.iconPath = icons.getIconFor(IconBuilder.Type.SANDBOX);
+                org.position = 5;
+            }
+            org.updateContextValue();
+            this.orgList.push(org);
+        });
+        orgs.result.scratchOrgs.forEach(info => {
+            const org = newOrg(info);
+            org.type = Org.Type.SCRATCH;
+            const isDefaultScratch = !info.isExpired && info.defaultMarker === '(U)';
+            const [iconType, position] = info.isExpired ? [IconBuilder.Type.SCRATCH_EXPIRED, 10]
+                : isDefaultScratch ? [IconBuilder.Type.SCRATCH_DEFAULT, 20] : [IconBuilder.Type.SCRATCH, 15];
+            org.iconPath = icons.getIconFor(iconType as string);
+            org.position = position as number;
+            org.isDefault = isDefaultScratch;
+            org.updateContextValue();
+            this.scratchOrgs.push(org);
+        });
     }
 
     /**
@@ -162,7 +163,7 @@ export class OrgDataProvider implements vscode.TreeDataProvider<Org> {
      * @param alias org alias to search for
      */
     getOrgByAlias(alias: string): Org | undefined {
-        let allOrgs = this.scratchOrgs.concat(this.orgList);
+        const allOrgs = this.scratchOrgs.concat(this.orgList);
         return allOrgs.find(s => {
             return alias !== undefined && s.alias === alias;
         });
@@ -173,7 +174,7 @@ export class OrgDataProvider implements vscode.TreeDataProvider<Org> {
      * @param username org username to search for
      */
     getOrgByUsername(username: string): Org | undefined {
-        let allOrgs = this.scratchOrgs.concat(this.orgList);
+        const allOrgs = this.scratchOrgs.concat(this.orgList);
         return allOrgs.find(s => {
             return s.username === username;
         });
@@ -196,7 +197,7 @@ export class Org extends vscode.TreeItem {
         this.tooltip = orgInfo.alias;
         this.mediaPath = mediaPath;
         this.username = orgInfo.username;
-        this.description = (this.isDefault && this.contextValue === 'devhub.selected' ? Org.STAR_MARKER + ' ' : '') + `[${this.username}]`;
+        this.description = `[${this.username}]`;
     }
     
     updateContextValue(): void {
@@ -213,6 +214,8 @@ export class Org extends vscode.TreeItem {
                 break;
         }
         this.contextValue = context + (this.isDefault ? '.selected' : '');
+        // The default Dev Hub is flagged with a star; this must run after isDefault is known
+        this.description = (this.contextValue === 'devhub.selected' ? Org.STAR_MARKER + ' ' : '') + `[${this.username}]`;
     }
 
     type = Org.Type.SCRATCH;
@@ -228,8 +231,8 @@ class IconBuilder {
         this.mediaPath = mediaPath;
     }
 
-    public getIconFor(type: string): any {
-        let icon: any;
+    public getIconFor(type: string): { light: string; dark: string } {
+        let icon: { light: string; dark: string };
         switch (type) {
             case IconBuilder.Type.SCRATCH:
                 icon = {

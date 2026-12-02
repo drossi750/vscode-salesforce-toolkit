@@ -5,11 +5,10 @@
 	"tasks": [
 		{
 			"type": "npm",
-			"script": "build",
+			"script": "compile",
 			"group": "build",
 			"problemMatcher": [
-				"$ts-webpack",
-				"$tslint-webpack"
+				"$ts-webpack"
 			]
 		},
 		{
@@ -21,8 +20,7 @@
 			},
 			"isBackground": true,
 			"problemMatcher": [
-				"$ts-webpack-watch",
-				"$tslint-webpack-watch"
+				"$ts-webpack-watch"
 			]
 		}
 	]

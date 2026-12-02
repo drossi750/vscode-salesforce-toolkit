@@ -22,5 +22,6 @@ scripts/**
 .env.*
 vsc-extension-quickstart.md
 webpack.config.js
+eslint.config.js
 package-lock.json
 resources/test/**

@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run audit:gate
-      - run: npm run test:unit
-      # VS Code needs a display on Linux
-      - run: xvfb-run -a npm test
+      - run: npm run lint
+      # runs the whole suite (VS Code needs a display on Linux) and enforces the coverage thresholds
+      - run: xvfb-run -a npm run coverage
       - run: npm run check:package

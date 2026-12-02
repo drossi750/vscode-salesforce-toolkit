@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with vscode-salesforce-toolkit.  If not, see <http://www.gnu.org/licenses/>.
 
+import { IncomingMessage } from 'http';
 import { URL } from 'url';
 
 export interface HttpResult {
@@ -49,7 +50,7 @@ export function httpsRequest(url: URL, opts: HttpOptions): Promise<HttpResult> {
             method: opts.method,
             headers: headers,
             timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
-        }, (res: any) => {
+        }, (res: IncomingMessage) => {
             const chunks: Buffer[] = [];
             let size = 0;
             res.on('data', (chunk: Buffer) => {
@@ -60,7 +61,7 @@ export function httpsRequest(url: URL, opts: HttpOptions): Promise<HttpResult> {
                 }
                 chunks.push(chunk);
             });
-            res.on('end', () => resolve({ statusCode: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+            res.on('end', () => resolve({ statusCode: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
             res.on('error', reject);
         });
         req.on('timeout', () => req.destroy(new Error('Request timed out.')));

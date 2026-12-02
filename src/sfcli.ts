@@ -15,13 +15,15 @@
 // You should have received a copy of the GNU General Public License
 // along with vscode-salesforce-toolkit.  If not, see <http://www.gnu.org/licenses/>.
 
+import { ExecFileOptions } from 'child_process';
+import { ErrorStatus } from './interfaces';
 import { redactSecrets } from './redact';
 
 /**
  * The only place where the Salesforce CLI is spawned. Uses execFile (no shell), so arguments are never interpreted.
  */
 export interface SfResult {
-    error: any | null;
+    error: (Error & { code?: string | number }) | null;
     stdout: string;
     stderr: string;
 }
@@ -41,7 +43,7 @@ export function run(args: string[], opts: SfRunOptions = {}): Promise<SfResult> 
         return Promise.resolve({ error: new Error('Invalid CLI arguments.'), stdout: '', stderr: '' });
     }
     const cp = require('child_process');
-    const options: any = { cwd: opts.cwd || undefined, maxBuffer: MAX_BUFFER, windowsHide: true };
+    const options: ExecFileOptions = { cwd: opts.cwd || undefined, maxBuffer: MAX_BUFFER, windowsHide: true };
     if (opts.timeoutMs) {
         options.timeout = opts.timeoutMs;
     }
@@ -60,7 +62,7 @@ export function run(args: string[], opts: SfRunOptions = {}): Promise<SfResult> 
         options.shell = true;
     }
     return new Promise<SfResult>(resolve => {
-        cp.execFile(file, finalArgs, options, (error: any, stdout: any, stderr: any) => {
+        cp.execFile(file, finalArgs, options, (error: SfResult['error'], stdout: string | Buffer, stderr: string | Buffer) => {
             resolve({ error: error || null, stdout: stdout ? String(stdout) : '', stderr: stderr ? String(stderr) : '' });
         });
     });
@@ -75,7 +77,7 @@ export function formatCommand(args: string[]): string {
 export function parseJsonSafe<T>(text: string): T | undefined {
     try {
         return JSON.parse(text) as T;
-    } catch (e) {
+    } catch {
         return undefined;
     }
 }
@@ -86,7 +88,7 @@ export function cliErrorMessage(result: SfResult, fallback: string): string {
         return "Salesforce CLI ('sf') was not found. Install it and make sure it is available on the PATH.";
     }
     for (const text of [result.stderr, result.stdout]) {
-        const parsed = parseJsonSafe<{ message?: unknown }>(text);
+        const parsed = parseJsonSafe<Partial<ErrorStatus>>(text);
         if (parsed && typeof parsed.message === 'string' && parsed.message.length > 0) {
             return redactSecrets(parsed.message).substring(0, 500);
         }

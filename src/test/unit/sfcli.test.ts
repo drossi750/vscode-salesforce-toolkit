@@ -85,18 +85,50 @@ suite('sfcli (unit)', () => {
         }
     });
 
+    test('run — forwards the timeout option', async () => {
+        const cp = require('child_process');
+        const stub = sandbox.stub(cp, 'execFile').callsFake((...a: any[]) => a[a.length - 1](null, '', ''));
+        await sfcli.run(['org', 'list'], { timeoutMs: 1234 });
+        await sfcli.run(['org', 'list']);
+        assert.strictEqual(stub.firstCall.args[2].timeout, 1234);
+        assert.strictEqual(stub.secondCall.args[2].timeout, undefined);
+    });
+
+    suite('on Windows', () => {
+        const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        setup(() => Object.defineProperty(process, 'platform', { value: 'win32' }));
+        teardown(() => Object.defineProperty(process, 'platform', realPlatform));
+
+        test('uses sf.cmd through a shell with every argument quoted', async () => {
+            const stub = sandbox.stub(require('child_process'), 'execFile').callsFake((...a: any[]) => a[a.length - 1](null, 'ok', ''));
+            await sfcli.run(['data', 'query', '-q', "SELECT Id FROM Account WHERE Name = 'a & b | c'"]);
+            assert.strictEqual(stub.firstCall.args[0], 'sf.cmd');
+            assert.deepStrictEqual(stub.firstCall.args[1], ['"data"', '"query"', '"-q"', `"SELECT Id FROM Account WHERE Name = 'a & b | c'"`]);
+            assert.strictEqual(stub.firstCall.args[2].shell, true);
+        });
+
+        test('refuses arguments that cannot be quoted safely for cmd.exe', async () => {
+            const stub = sandbox.stub(require('child_process'), 'execFile');
+            for (const bad of ['a"b', '50%', 'line\nbreak', 'carriage\rreturn', 'ends-with-backslash\\']) {
+                const result = await sfcli.run(['x', bad]);
+                assert.ok(result.error && /not supported on Windows/.test(result.error.message), JSON.stringify(bad));
+            }
+            assert.ok(stub.notCalled);
+        });
+    });
+
     test('parseJsonSafe — never throws', () => {
         assert.deepStrictEqual(sfcli.parseJsonSafe('{"a":1}'), { a: 1 });
         ['', 'not json', '<html>', undefined as any, '{'].forEach(t => assert.strictEqual(sfcli.parseJsonSafe(t), undefined));
     });
 
     test('cliErrorMessage — prefers JSON message, then first stderr line, then fallback; redacts and truncates', () => {
-        assert.strictEqual(sfcli.cliErrorMessage({ error: 'e', stdout: '', stderr: JSON.stringify({ message: 'Deploy failed' }) }, 'fb'), 'Deploy failed');
-        assert.strictEqual(sfcli.cliErrorMessage({ error: 'e', stdout: JSON.stringify({ message: 'From stdout' }), stderr: '' }, 'fb'), 'From stdout');
-        assert.strictEqual(sfcli.cliErrorMessage({ error: 'e', stdout: '', stderr: 'plain failure\nsecond line' }, 'fb'), 'plain failure');
-        assert.strictEqual(sfcli.cliErrorMessage({ error: 'e', stdout: '', stderr: '' }, 'fallback text'), 'fallback text');
-        assert.ok(!sfcli.cliErrorMessage({ error: 'e', stdout: '', stderr: 'failed sid=SECRETSESSION12345' }, 'fb').includes('SECRETSESSION12345'));
-        assert.strictEqual(sfcli.cliErrorMessage({ error: 'e', stdout: '', stderr: 'x'.repeat(2000) }, 'fb').length, 500);
+        assert.strictEqual(sfcli.cliErrorMessage({ error: new Error('e'), stdout: '', stderr: JSON.stringify({ message: 'Deploy failed' }) }, 'fb'), 'Deploy failed');
+        assert.strictEqual(sfcli.cliErrorMessage({ error: new Error('e'), stdout: JSON.stringify({ message: 'From stdout' }), stderr: '' }, 'fb'), 'From stdout');
+        assert.strictEqual(sfcli.cliErrorMessage({ error: new Error('e'), stdout: '', stderr: 'plain failure\nsecond line' }, 'fb'), 'plain failure');
+        assert.strictEqual(sfcli.cliErrorMessage({ error: new Error('e'), stdout: '', stderr: '' }, 'fallback text'), 'fallback text');
+        assert.ok(!sfcli.cliErrorMessage({ error: new Error('e'), stdout: '', stderr: 'failed sid=SECRETSESSION12345' }, 'fb').includes('SECRETSESSION12345'));
+        assert.strictEqual(sfcli.cliErrorMessage({ error: new Error('e'), stdout: '', stderr: 'x'.repeat(2000) }, 'fb').length, 500);
     });
 
     test('cliErrorMessage — missing sf binary gets an actionable message', () => {

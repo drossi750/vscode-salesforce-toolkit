@@ -18,19 +18,29 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as utilities from './utilities';
-import { getExtensionPath, refreshOrgList, setScratch, executeLocalTests, executeDeployment } from './extension';
-import { getContext, getOrgDataProvider } from './extension';
-import { OrgInfo, UserDetailResult, ReleaseVersionResult } from './interfaces';
+import { getExtensionPath, getOrgDataProvider } from './context';
+import { refreshOrgList, setScratch, executeLocalTests, executeDeployment } from './cliCommands';
+import { OrgInfo, UserDetailResult } from './interfaces';
 import { window, ProgressLocation } from 'vscode';
-import { loadFromTemplate, raw } from './utilities';
 import * as sfcli from './sfcli';
-import { buildCsp, createNonce } from './html';
-import { httpsRequest } from './http';
+import { isPlainObject, isSafeAlias, isSafeUsername } from './validators';
 import { resolveRestUrl } from './salesforceUrl';
-import { isAllowedHttpMethod, isAllowedQueryFormat, isPlainObject, isSafeAlias, isSafeUsername, parseBoundedInt, validateRestBody, validateSoql } from './validators';
+import { renderOrgInfoHtml } from './orginfo/orgInfoHtml';
+import { prepareRestCall, sendRestCall } from './orginfo/restService';
+import { prepareQuery, queryArgs } from './orginfo/queryService';
+import { fetchLatestRelease } from './orginfo/releaseService';
+import { replaceAlias } from './orginfo/aliasService';
+import { deployArgs, isOverwrite, retrieveArgs } from './orginfo/sourceService';
 
-const MAX_QUERY_LIMIT = 50000;
-const MAX_RAW_RESPONSE_CHARS = 2000;
+/** A message posted from the extension host to the webview. */
+type WebviewMessage = { command: string; [key: string]: unknown };
+
+/** Handler of a message sent by the webview. Gating flags are enforced here, never trusted to the webview. */
+interface CommandSpec {
+    scratchOnly?: boolean;
+    adminOnly?: boolean;
+    run: (message: Record<string, unknown>) => unknown;
+}
 
 /**
  * Manages Org Info webpanels
@@ -133,48 +143,17 @@ export class OrgInfoPanel {
 
     /**
      * Process and return the html to be rendered in the webview.
-     * All values are HTML-escaped by the template engine; only the fragments built here are marked as raw.
      * @param webview Used to generate URIs for static resources
      * @param orgInfo Org Info to expand in the webview
      */
     private _getHtmlForWebview(webview: vscode.Webview, orgInfo: OrgInfo) {
-        const resource = (...segments: string[]) => webview.asWebviewUri(vscode.Uri.file(path.join(getExtensionPath(), 'resources', ...segments))).toString();
-        const htmlDir = path.join(getExtensionPath(), 'resources', 'html');
-        const imgAttributes = 'width="16" height="16" align="baseline"';
-        const redCircleImg = `<img alt="Org expired!" src="${resource('red.png')}" ${imgAttributes}/>`;
-        const greenCircleImg = `<img alt="Not yet expired" src="${resource('green.png')}" ${imgAttributes}/>`;
-        const activeSpan = `<span class="active">&nbsp;Active</span>`;
-        const expiredSpan = `<span class="expired">&nbsp;Expired</span>`;
-        const nonce = createNonce();
-
-        let varWrapper: any = {
-            nonce: nonce,
-            csp: buildCsp(webview.cspSource, nonce),
-            cssFile: resource('html', 'scripts', 'styles.css'),
-            jsFile: resource('html', 'scripts', 'org_info.js'),
-            renderjsonFile: resource('html', 'scripts', 'renderjson.js'),
-            // The access token is deliberately NOT rendered: the webview requests it on demand.
-            orgInfo: { ...orgInfo, accessToken: '' },
-            orgType: orgInfo?.isDevHub ? 'Dev Hub' : orgInfo?.devHubUsername ? 'Scratch Org' : 'Sandbox',
-            orgLabelClass: orgInfo?.isDevHub ? 'label-red' : orgInfo?.devHubUsername ? 'label-blue' : 'label-green',
-            sourceSnapshot: orgInfo.snapshot ? orgInfo.snapshot : 'N/A',
-            expirationStatus: raw(orgInfo.isExpired ? redCircleImg + expiredSpan : greenCircleImg + activeSpan),
-            scratchOrgInfoFragment: raw(''),
-            scratchOrgActionsFragment: raw(''),
-            adminActionsFragment: raw(''),
-            restApiSection: raw(orgInfo?.devHubUsername ? '' : 'hidden')
-        };
-
-        if (orgInfo?.devHubUsername) {
-            varWrapper.scratchOrgInfoFragment = raw(loadFromTemplate(path.join(htmlDir, '_scratch-org-info.html'), varWrapper));
-            varWrapper.scratchOrgActionsFragment = raw(loadFromTemplate(path.join(htmlDir, '_scratch-org-actions.html'), varWrapper));
-        }
-
-        if (this.adminActionsEnabled()) {
-            varWrapper.adminActionsFragment = raw(loadFromTemplate(path.join(htmlDir, '_admin-actions.html'), varWrapper));
-        }
-
-        return loadFromTemplate(path.join(htmlDir, 'org-info-template.html'), varWrapper);
+        return renderOrgInfoHtml({
+            orgInfo,
+            htmlDir: path.join(getExtensionPath(), 'resources', 'html'),
+            resource: (...segments: string[]) => webview.asWebviewUri(vscode.Uri.file(path.join(getExtensionPath(), 'resources', ...segments))).toString(),
+            cspSource: webview.cspSource,
+            adminActions: this.adminActionsEnabled()
+        });
     }
 
     private adminActionsEnabled(): boolean {
@@ -188,7 +167,7 @@ export class OrgInfoPanel {
     /**
      * Posts a message to the webview, unless the panel has been closed in the meantime.
      */
-    private post(message: any) {
+    private post(message: WebviewMessage) {
         if (!this.panelDisposed) {
             this._panel.webview.postMessage(message);
         }
@@ -206,6 +185,30 @@ export class OrgInfoPanel {
     }
 
     /**
+     * The commands the webview may request. A command that is not in this table is ignored.
+     */
+    private commands(): { [command: string]: CommandSpec } {
+        const run = (command: string) => () => vscode.commands.executeCommand(command, this._orgInfo);
+        return {
+            open: { run: run('sftk.openOrg') },
+            setup: { run: run('sftk.openOrgSetup') },
+            logout: { run: run('sftk.logout') },
+            deploymentStatus: { run: run('sftk.openOrgDeploymentStatus') },
+            delete: { scratchOnly: true, run: run('sftk.deleteScratch') },
+            accessLink: { scratchOnly: true, run: () => this.generateAndShowAccessLink() },
+            getAccessToken: { run: () => this.sendAccessToken() },
+            query: { run: message => this.executeQueryAndShowResults(message) },
+            deploy: { scratchOnly: true, run: message => this.deploySource(message) },
+            retrieve: { scratchOnly: true, run: message => this.retrieveSource(message) },
+            fetchReleaseVersion: { run: () => this.fetchReleaseVersion() },
+            setAlias: { run: message => this.setOrgAlias(message) },
+            restCall: { scratchOnly: true, run: message => this.executeRestCall(message) },
+            runLocalTests: { adminOnly: true, run: () => executeLocalTests(this._orgInfo) },
+            deploySpecific: { adminOnly: true, run: () => executeDeployment(this._orgInfo, false) }
+        };
+    }
+
+    /**
      * Process messages sent from the Webview. The message comes from a script context and is therefore untrusted:
      * shape, command and every payload field are validated here before anything is executed.
      * @param message JSON Message from the Webview
@@ -215,70 +218,21 @@ export class OrgInfoPanel {
             utilities.log('Ignored malformed message from the webview.');
             return;
         }
-        let orgname = this._orgInfo.alias ? this._orgInfo.alias : this._orgInfo.username;
-        switch (message.command) {
-            case 'open':
-                vscode.commands.executeCommand('sftk.openOrg', this._orgInfo);
-                return;
-            case 'setup':
-                vscode.commands.executeCommand('sftk.openOrgSetup', this._orgInfo);
-                return;
-            case 'logout':
-                vscode.commands.executeCommand('sftk.logout', this._orgInfo);
-                return;
-            case 'delete':
-                if (this.isScratchOrg()) {
-                    vscode.commands.executeCommand('sftk.deleteScratch', this._orgInfo);
-                }
-                return;
-            case 'accessLink':
-                if (this.isScratchOrg()) {
-                    await this.generateAndShowAccessLink();
-                }
-                return;
-            case 'getAccessToken':
-                await this.sendAccessToken();
-                return;
-            case 'query':
-                await this.executeQueryAndShowResults(message);
-                return;
-            case 'deploy':
-                if (this.isScratchOrg()) {
-                    await this.deploySource(orgname, message);
-                }
-                return;
-            case 'retrieve':
-                if (this.isScratchOrg()) {
-                    await this.retrieveSource(orgname, message);
-                }
-                return;
-            case 'fetchReleaseVersion':
-                await this.fetchReleaseVersion(orgname);
-                return;
-            case 'setAlias':
-                await this.setOrgAlias(message);
-                return;
-            case 'restCall':
-                if (this.isScratchOrg()) {
-                    await this.executeRestCall(message);
-                }
-                return;
-            case 'deploymentStatus':
-                vscode.commands.executeCommand('sftk.openOrgDeploymentStatus', this._orgInfo);
-                return;
-            case 'runLocalTests':
-                if (this.adminActionsEnabled()) {
-                    await executeLocalTests(this._orgInfo);
-                }
-                return;
-            case 'deploySpecific':
-                if (this.adminActionsEnabled()) {
-                    await executeDeployment(this._orgInfo, false);
-                }
-                return;
-            default:
-                utilities.log(`Ignored unknown webview command '${String(message.command).substring(0, 40)}'.`);
+        const table = this.commands();
+        const spec = Object.prototype.hasOwnProperty.call(table, message.command) ? table[message.command] : undefined;
+        if (!spec) {
+            utilities.log(`Ignored unknown webview command '${message.command.substring(0, 40)}'.`);
+            return;
         }
+        if ((spec.scratchOnly && !this.isScratchOrg()) || (spec.adminOnly && !this.adminActionsEnabled())) {
+            return;
+        }
+        await spec.run(message);
+    }
+
+    /** Name used in notifications: the alias when there is one. */
+    private orgName(): string {
+        return this._orgInfo.alias ? this._orgInfo.alias : this._orgInfo.username;
     }
 
     /**
@@ -303,40 +257,26 @@ export class OrgInfoPanel {
         }
 
         const isDefaultScratch = this._orgInfo.defaultMarker === '(U)';
-        let currentOrg = getOrgDataProvider().getOrgByUsername(this._orgInfo.username);
+        const currentOrg = getOrgDataProvider()?.getOrgByUsername(this._orgInfo.username);
         await window.withProgress({
             location: vscode.ProgressLocation.Notification,
             title: `Updating alias...`,
             cancellable: false
         }, async (_progress, _token) => {
-            if (oldAlias && !oldAlias.startsWith('-')) {
-                const unsetArgs = ['alias', 'unset', oldAlias];
-                utilities.log(sfcli.formatCommand(unsetArgs));
-                const unset = await sfcli.run(unsetArgs, { cwd: utilities.getWorkspaceRoot() });
-                if (unset.error) {
-                    vscode.window.showErrorMessage('Error unsetting old alias. Check debug log.');
-                    utilities.log(unset.stderr);
-                    return;
-                }
-            }
-            const setArgs = ['alias', 'set', `${newAlias}=${username}`];
-            utilities.log(sfcli.formatCommand(setArgs));
-            const set = await sfcli.run(setArgs, { cwd: utilities.getWorkspaceRoot() });
-            if (set.error) {
-                vscode.window.showErrorMessage('Error setting alias. Check debug log.');
-                utilities.log(set.stderr);
+            const outcome = await replaceAlias(oldAlias, newAlias, username, utilities.getWorkspaceRoot(), args => utilities.log(sfcli.formatCommand(args)));
+            if (!outcome.ok) {
+                vscode.window.showErrorMessage(outcome.stage === 'unset' ? 'Error unsetting old alias. Check debug log.' : 'Error setting alias. Check debug log.');
+                utilities.log(outcome.result.stderr);
                 return;
             }
             this._orgInfo.alias = newAlias;
-            if (isDefaultScratch) {
-                if (currentOrg) {
-                    currentOrg.alias = newAlias;
-                    setScratch(currentOrg);
-                } else {
-                    vscode.window.showErrorMessage(`Unexpected error: org ${this._orgInfo.username} not found.`);
-                }
-            } else {
+            if (!isDefaultScratch) {
                 refreshOrgList();
+            } else if (currentOrg) {
+                currentOrg.alias = newAlias;
+                setScratch(currentOrg);
+            } else {
+                vscode.window.showErrorMessage(`Unexpected error: org ${this._orgInfo.username} not found.`);
             }
         });
     }
@@ -380,18 +320,9 @@ export class OrgInfoPanel {
      */
     private async executeRestCall(message: Record<string, unknown>) {
         const fail = (reason: string) => this.post({ command: 'showRestCallResults', body: { error: reason } });
-        if (!isAllowedHttpMethod(message.method)) {
-            fail('HTTP method not allowed.');
-            return;
-        }
-        const target = resolveRestUrl(this._orgInfo.instanceUrl, message.url);
-        if (!target.ok) {
-            fail(target.reason);
-            return;
-        }
-        const requestBody = validateRestBody(message.method, message.body);
-        if (!requestBody.ok) {
-            fail(requestBody.reason);
+        const call = prepareRestCall(this._orgInfo.instanceUrl, message);
+        if (!call.ok) {
+            fail(call.reason);
             return;
         }
         const detail = await this.fetchOrgDetail();
@@ -399,24 +330,15 @@ export class OrgInfoPanel {
             fail('Unable to retrieve the access token.');
             return;
         }
-        utilities.log(`Executing REST call ${message.method} - ${target.url.pathname}`);
+        utilities.log(`Executing REST call ${call.method} - ${call.url.pathname}`);
         try {
-            const response = await httpsRequest(target.url, {
-                method: message.method,
-                headers: {
-                    'Authorization': `OAuth ${detail.result.accessToken}`,
-                    'Content-Type': 'application/json; charset=UTF-8',
-                    'Accept': 'application/json'
-                },
-                body: requestBody.body
-            });
-            const parsed = response.body.trim() === '' ? { statusCode: response.statusCode } : sfcli.parseJsonSafe<any>(response.body);
-            if (parsed === undefined) {
-                utilities.log(`REST call returned a non-JSON response (HTTP ${response.statusCode}).`);
-                fail(`The response (HTTP ${response.statusCode}) is not JSON: ${response.body.substring(0, MAX_RAW_RESPONSE_CHARS)}`);
-                return;
+            const outcome = await sendRestCall(call, detail.result.accessToken);
+            if ('error' in outcome) {
+                utilities.log(outcome.error.substring(0, 120));
+                fail(outcome.error);
+            } else {
+                this.post({ command: 'showRestCallResults', body: outcome.body });
             }
-            this.post({ command: 'showRestCallResults', body: parsed });
         } catch (e) {
             utilities.log(`REST call failed: ${(e as Error).message}`);
             fail((e as Error).message);
@@ -425,35 +347,17 @@ export class OrgInfoPanel {
     }
 
     /**
-     * Execute a REST API call to retrieve all the versions available. Then, retrieve the highest version available (latest release) and posts
-     * a message back to the webview to populate the corresponding label. This call doesn't need authentication header...
-     *
-     * @param orgname username of the org for which to retrieve the Release Version
+     * Retrieves the highest API version published by the org and posts it to the webview to populate the release labels.
      */
-    private async fetchReleaseVersion(orgname: string) {
-        const unavailable = () => this.post({ command: 'setRelease', release: 'N/A', apiVersion: 'N/A' });
-        const target = resolveRestUrl(this._orgInfo.instanceUrl, '/services/data');
-        if (!target.ok) {
-            utilities.log(`Release version not retrieved: ${target.reason}`);
-            unavailable();
-            return;
-        }
-        utilities.log(`Executing REST call GET - ${target.url.href}`);
+    private async fetchReleaseVersion() {
+        utilities.log(`Fetching the release version from ${this._orgInfo.instanceUrl}`);
         try {
-            const response = await httpsRequest(target.url, {
-                method: 'GET',
-                headers: { 'Content-Type': 'application/json; charset=UTF-8', 'Accept': 'application/json' }
-            });
-            const body = sfcli.parseJsonSafe<ReleaseVersionResult[]>(response.body);
-            if (response.statusCode !== 200 || !Array.isArray(body) || body.length === 0) {
-                throw new Error(`Unexpected response (HTTP ${response.statusCode}).`);
-            }
-            const lastVersion = body.reduce((a, b) => (parseFloat(a.version) > parseFloat(b.version) ? a : b));
-            this.post({ command: 'setRelease', release: String(lastVersion.label), apiVersion: String(lastVersion.version), restUrl: String(lastVersion.url) });
+            const release = await fetchLatestRelease(this._orgInfo.instanceUrl);
+            this.post({ command: 'setRelease', ...release });
         } catch (e) {
             utilities.log(`Error retrieving release version: ${(e as Error).message}`);
-            unavailable();
-            utilities.promptAndShowErrorLog(`REST API call to ${orgname} ended with an error.\nCheck output logs.`);
+            this.post({ command: 'setRelease', release: 'N/A', apiVersion: 'N/A' });
+            utilities.promptAndShowErrorLog(`REST API call to ${this.orgName()} ended with an error.\nCheck output logs.`);
         }
     }
 
@@ -467,40 +371,37 @@ export class OrgInfoPanel {
     /**
      * Retrieve the source from the given org.
      *
-     * @param orgname username of the source org from which to retrieve the code
      * @param message JSON message from the webview. Holds additional options (e.g. overwrite toggle)
      */
-    private async retrieveSource(orgname: string, message: Record<string, unknown>) {
+    private async retrieveSource(message: Record<string, unknown>) {
         const username = this.username();
         if (!username) {
             return;
         }
-        const overwrite = message.overwrite === 'overwrite';
+        const overwrite = isOverwrite(message);
+        const orgname = this.orgName();
         if (overwrite && !await this.confirm(`Retrieve source from ${orgname} and overwrite conflicting local changes?`, 'Retrieve')) {
             return;
         }
-        const args = ['project', 'retrieve', 'start', ...(overwrite ? ['--ignore-conflicts'] : []), '-o', username, '--json'];
-        await this.runSourceCommand(args, `Retrieving source from ${orgname}`, `Source retrieval from ${orgname}`, false);
+        await this.runSourceCommand(retrieveArgs(username, overwrite), `Retrieving source from ${orgname}`, `Source retrieval from ${orgname}`, false);
     }
 
     /**
      * Deploy the source to the target org.
      *
-     * @param orgname username of the target org for the deployment
      * @param message JSON message from the webview. Holds additional options (e.g. overwrite toggle)
      */
-    private async deploySource(orgname: string, message: Record<string, unknown>) {
+    private async deploySource(message: Record<string, unknown>) {
         const username = this.username();
         if (!username) {
             return;
         }
-        const overwrite = message.overwrite === 'overwrite';
-        const question = `Deploy the local source to ${orgname}${overwrite ? ', overwriting conflicts' : ''}?`;
-        if (!await this.confirm(question, 'Deploy')) {
+        const overwrite = isOverwrite(message);
+        const orgname = this.orgName();
+        if (!await this.confirm(`Deploy the local source to ${orgname}${overwrite ? ', overwriting conflicts' : ''}?`, 'Deploy')) {
             return;
         }
-        const args = ['project', 'deploy', 'start', ...(overwrite ? ['--ignore-conflicts'] : []), '-o', username, '--json'];
-        await this.runSourceCommand(args, `Deploying source to ${orgname}`, `Source deployment to ${orgname}`, true);
+        await this.runSourceCommand(deployArgs(username, overwrite), `Deploying source to ${orgname}`, `Source deployment to ${orgname}`, true);
     }
 
     /**
@@ -535,26 +436,16 @@ export class OrgInfoPanel {
      */
     private async executeQueryAndShowResults(message: Record<string, unknown>) {
         const showResults = (data: string) => this.post({ command: 'showQueryResults', data });
-        const soql = validateSoql(message.soql);
-        const limit = parseBoundedInt(message.limit, 1, MAX_QUERY_LIMIT);
-        const format = message.format;
+        const query = prepareQuery(message);
+        if (!query.ok) {
+            showResults(query.reason);
+            return;
+        }
         const username = this.username();
-        if (!soql) {
-            showResults('Invalid query: only SELECT statements are supported.');
-            return;
-        }
-        if (limit === undefined) {
-            showResults(`Invalid limit: use a whole number between 1 and ${MAX_QUERY_LIMIT}.`);
-            return;
-        }
-        if (!isAllowedQueryFormat(format)) {
-            showResults('Invalid output format.');
-            return;
-        }
         if (!username) {
             return;
         }
-        const args = ['data', 'query', '-o', username, '-q', `${soql} LIMIT ${limit}`, '-r', format];
+        const args = queryArgs(username, query);
         utilities.log(sfcli.formatCommand(args));
         const result = await sfcli.run(args, { cwd: utilities.getWorkspaceRoot() });
         if (result.error) {

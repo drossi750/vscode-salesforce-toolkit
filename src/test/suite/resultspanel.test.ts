@@ -19,7 +19,7 @@ import * as assert from 'assert';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import * as vscode from 'vscode';
-import * as extension from '../../extension';
+import * as context from '../../context';
 import { ResultsPanel } from '../../resultspanel';
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
@@ -29,6 +29,7 @@ suite('ResultsPanel Test Suite', () => {
     let posted: any[];
     let handler: any;
     let fakePanel: any;
+    let viewStateHandler: any;
     let messageDisposables: any[] | undefined;
     let messageDisposable: any;
     let contextSubscriptions: any[];
@@ -43,12 +44,12 @@ suite('ResultsPanel Test Suite', () => {
                 postMessage: (m: any) => { posted.push(m); return Promise.resolve(true); },
                 onDidReceiveMessage: (fn: any, _thisArg?: any, disposables?: any[]) => { handler = fn; messageDisposables = disposables; const d = { dispose: sinon.spy() }; if (disposables) { disposables.push(d); } messageDisposable = d; return d; }
             },
-            visible: true, reveal() { }, dispose() { }, onDidDispose: () => ({ dispose() { } }), onDidChangeViewState: () => ({ dispose() { } })
+            visible: true, reveal() { }, dispose: sinon.spy(), onDidDispose: () => ({ dispose() { } }), onDidChangeViewState: (fn: any) => { viewStateHandler = fn; return { dispose() { } }; }
         };
         sandbox.stub(vscode.window, 'createWebviewPanel').returns(fakePanel);
-        sandbox.stub(extension, 'getExtensionPath').returns(REPO_ROOT);
+        sandbox.stub(context, 'getExtensionPath').returns(REPO_ROOT);
         contextSubscriptions = [];
-        sandbox.stub(extension, 'getContext').returns({ subscriptions: contextSubscriptions } as any);
+        sandbox.stub(context, 'getContext').returns({ subscriptions: contextSubscriptions } as any);
     });
 
     teardown(() => {
@@ -103,5 +104,24 @@ suite('ResultsPanel Test Suite', () => {
         assert.strictEqual(contextSubscriptions.length, 0);
         ResultsPanel.currentPanel!.dispose();
         assert.ok(messageDisposable.dispose.calledOnce);
+    });
+
+    test('becoming visible again re-renders the page; hidden panels are left alone', () => {
+        ResultsPanel.createOrShow('op', '{}');
+        const nonce = () => /nonce="(\w+)"/.exec(fakePanel.webview.html)![1];
+        const before = nonce();
+        viewStateHandler();
+        assert.notStrictEqual(nonce(), before);
+        fakePanel.webview.html = '';
+        fakePanel.visible = false;
+        viewStateHandler();
+        assert.strictEqual(fakePanel.webview.html, '');
+    });
+
+    test('disposeIfVisible — disposes the current panel and is safe without one', () => {
+        ResultsPanel.disposeIfVisible();
+        ResultsPanel.createOrShow('op', '{}');
+        ResultsPanel.disposeIfVisible();
+        assert.ok(fakePanel.dispose.calledOnce);
     });
 });

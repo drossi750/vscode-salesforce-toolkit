@@ -25,7 +25,7 @@ import * as path from 'path';
 const ALIAS_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,79}$/;
 const USERNAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._%+@-]{0,253}$/;
 const CONFIG_FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9._ -]{0,127}\.json$/;
-const RELATIVE_PATH_RE = /^[A-Za-z0-9_@.+() \/\\-]+$/;
+const RELATIVE_PATH_RE = /^[A-Za-z0-9_@.+() /\\-]+$/;
 const SOQL_MAX_LENGTH = 100000;
 
 export const ALLOWED_QUERY_FORMATS = ['json', 'csv', 'human'];
@@ -113,7 +113,7 @@ export function validateRestBody(method: string, body: unknown): { ok: true; bod
     }
     try {
         JSON.parse(body);
-    } catch (e) {
+    } catch {
         return { ok: false, reason: 'The request body is not valid JSON.' };
     }
     return { ok: true, body };
