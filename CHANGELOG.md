@@ -1,5 +1,10 @@
 # Change Log
 
+## 1.5.1
+
+* REST API explorer: the request body is now sent for POST, PUT and PATCH (it was ignored before). It must be valid JSON of at most 1 MB; it is ignored for GET and DELETE
+* Added regression tests for the org tree removal and for panel listener disposal
+
 ## 1.5.0
 
 Security hardening (full review: command injection, token exposure, XSS, packaging):
