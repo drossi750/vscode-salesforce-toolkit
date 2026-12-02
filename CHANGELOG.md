@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## 1.6.0
 
 * New extension icon: the heart is replaced by two lightning bolts (Marketplace icon and activity bar icon)
 * **SFTK: Delete Scratch-Org** from the Command Palette now works: pick one of your scratch orgs (it used to show a placeholder message)
