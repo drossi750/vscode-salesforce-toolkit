@@ -94,3 +94,27 @@ export function validateSoql(value: unknown): string | undefined {
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+export const REST_BODY_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Validates the optional JSON body of a REST call. Only POST/PUT/PATCH carry a body; for the other methods it is ignored.
+ * Returns the body text to send (undefined when there is none) or an error reason.
+ */
+export function validateRestBody(method: string, body: unknown): { ok: true; body: string | undefined } | { ok: false; reason: string } {
+    if (method !== 'POST' && method !== 'PUT' && method !== 'PATCH') {
+        return { ok: true, body: undefined };
+    }
+    if (body === undefined || body === null || (typeof body === 'string' && body.trim() === '')) {
+        return { ok: true, body: undefined };
+    }
+    if (typeof body !== 'string' || Buffer.byteLength(body, 'utf8') > REST_BODY_MAX_BYTES) {
+        return { ok: false, reason: 'The request body must be text of at most 1 MB.' };
+    }
+    try {
+        JSON.parse(body);
+    } catch (e) {
+        return { ok: false, reason: 'The request body is not valid JSON.' };
+    }
+    return { ok: true, body };
+}

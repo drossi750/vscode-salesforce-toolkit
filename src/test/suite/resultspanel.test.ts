@@ -29,6 +29,9 @@ suite('ResultsPanel Test Suite', () => {
     let posted: any[];
     let handler: any;
     let fakePanel: any;
+    let messageDisposables: any[] | undefined;
+    let messageDisposable: any;
+    let contextSubscriptions: any[];
 
     setup(() => {
         sandbox = sinon.createSandbox();
@@ -38,13 +41,14 @@ suite('ResultsPanel Test Suite', () => {
             webview: {
                 html: '', cspSource: 'vscode-webview://test', asWebviewUri: (u: vscode.Uri) => u,
                 postMessage: (m: any) => { posted.push(m); return Promise.resolve(true); },
-                onDidReceiveMessage: (fn: any) => { handler = fn; return { dispose() { } }; }
+                onDidReceiveMessage: (fn: any, _thisArg?: any, disposables?: any[]) => { handler = fn; messageDisposables = disposables; const d = { dispose: sinon.spy() }; if (disposables) { disposables.push(d); } messageDisposable = d; return d; }
             },
             visible: true, reveal() { }, dispose() { }, onDidDispose: () => ({ dispose() { } }), onDidChangeViewState: () => ({ dispose() { } })
         };
         sandbox.stub(vscode.window, 'createWebviewPanel').returns(fakePanel);
         sandbox.stub(extension, 'getExtensionPath').returns(REPO_ROOT);
-        sandbox.stub(extension, 'getContext').returns({ subscriptions: [] } as any);
+        contextSubscriptions = [];
+        sandbox.stub(extension, 'getContext').returns({ subscriptions: contextSubscriptions } as any);
     });
 
     teardown(() => {
@@ -91,5 +95,13 @@ suite('ResultsPanel Test Suite', () => {
         const first = ResultsPanel.currentPanel;
         ResultsPanel.createOrShow('two', '{}');
         assert.notStrictEqual(ResultsPanel.currentPanel, first);
+    });
+
+    test('message listener is owned by the panel and disposed with it (no leak into context subscriptions)', () => {
+        ResultsPanel.createOrShow('op', '{}');
+        assert.ok(messageDisposables);
+        assert.strictEqual(contextSubscriptions.length, 0);
+        ResultsPanel.currentPanel!.dispose();
+        assert.ok(messageDisposable.dispose.calledOnce);
     });
 });

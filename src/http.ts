@@ -27,6 +27,8 @@ export interface HttpOptions {
     headers?: { [name: string]: string };
     timeoutMs?: number;
     maxBytes?: number;
+    /** Request payload (sent as UTF-8, Content-Length is set automatically). */
+    body?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -41,9 +43,11 @@ export function httpsRequest(url: URL, opts: HttpOptions): Promise<HttpResult> {
         }
         const https = require('https');
         const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
+        const payload = opts.body === undefined ? undefined : Buffer.from(opts.body, 'utf8');
+        const headers = payload ? { ...opts.headers, 'Content-Length': String(payload.length) } : opts.headers;
         const req = https.request(url, {
             method: opts.method,
-            headers: opts.headers,
+            headers: headers,
             timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
         }, (res: any) => {
             const chunks: Buffer[] = [];
@@ -61,6 +65,6 @@ export function httpsRequest(url: URL, opts: HttpOptions): Promise<HttpResult> {
         });
         req.on('timeout', () => req.destroy(new Error('Request timed out.')));
         req.on('error', reject);
-        req.end();
+        req.end(payload);
     });
 }

@@ -43,7 +43,14 @@ function makeFakePanel() {
         html: '', cspSource: 'vscode-webview://test',
         asWebviewUri: (u: vscode.Uri) => u,
         postMessage: (m: any) => { state.posted.push(m); return Promise.resolve(true); },
-        onDidReceiveMessage: (fn: any) => { state.handler = fn; return { dispose() { } }; }
+        onDidReceiveMessage: (fn: any, _thisArg?: any, disposables?: any[]) => {
+            const disposable = { dispose: sinon.spy() };
+            state.handler = fn;
+            state.messageDisposable = disposable;
+            state.messageDisposables = disposables;
+            if (disposables) { disposables.push(disposable); }
+            return disposable;
+        }
     };
     const panel: any = { webview, visible: true, reveal() { }, dispose() { }, onDidDispose: () => ({ dispose() { } }), onDidChangeViewState: () => ({ dispose() { } }) };
     return { panel, state };
@@ -57,6 +64,7 @@ suite('OrgInfoPanel Test Suite', () => {
     let state: any;
     let panelHtml: () => string;
     let config: { [key: string]: any };
+    let contextSubscriptions: any[];
 
     function send(message: any) { return state.handler(message); }
     function cliCalls(): string[][] { return execFileStub.getCalls().map(c => c.args[1]); }
@@ -76,7 +84,8 @@ suite('OrgInfoPanel Test Suite', () => {
         createPanelStub = sandbox.stub(vscode.window, 'createWebviewPanel');
         sandbox.stub(vscode.workspace, 'getConfiguration').returns({ get: (k: string) => config[k] } as any);
         sandbox.stub(extension, 'getExtensionPath').returns(REPO_ROOT);
-        sandbox.stub(extension, 'getContext').returns({ subscriptions: [] } as any);
+        contextSubscriptions = [];
+        sandbox.stub(extension, 'getContext').returns({ subscriptions: contextSubscriptions } as any);
         sandbox.stub(extension, 'getOrgDataProvider').returns({ getOrgByUsername: () => undefined } as any);
         sandbox.stub(extension, 'refreshOrgList');
         sandbox.stub(utilities, 'getWorkspaceRoot').returns('/tmp');
@@ -303,6 +312,53 @@ suite('OrgInfoPanel Test Suite', () => {
         }) as any);
         await send({ command: 'restCall', url: '/services/data', method: 'GET' });
         assert.ok(state.posted[0].body.error.includes('ECONNRESET'));
+    });
+
+    test('restCall — POST/PUT/PATCH send the validated JSON body; GET/DELETE ignore it', async () => {
+        open();
+        const sentBodies: any[] = [];
+        httpsStub.callsFake(((_u: any, _o: any, cb: Function) => {
+            const req: any = new EventEmitter(); req.destroy = () => { };
+            req.end = (payload: any) => { sentBodies.push(payload === undefined ? undefined : payload.toString()); const res: any = new EventEmitter(); res.statusCode = 200; cb(res); res.emit('data', Buffer.from('{"id":"001"}')); res.emit('end'); };
+            return req;
+        }) as any);
+        await send({ command: 'restCall', url: '/services/data/v60.0/sobjects/Account', method: 'POST', body: '{"Name":"Acme"}' });
+        await send({ command: 'restCall', url: '/services/data/v60.0/sobjects/Account/001', method: 'PATCH', body: '{"Name":"B"}' });
+        await send({ command: 'restCall', url: '/services/data/v60.0/sobjects/Account/001', method: 'GET', body: '{"Name":"ignored"}' });
+        await send({ command: 'restCall', url: '/services/data/v60.0/sobjects/Account/001', method: 'DELETE', body: 'ignored' });
+        await send({ command: 'restCall', url: '/services/data/v60.0/sobjects/Account', method: 'POST', body: '' });
+        assert.deepStrictEqual(sentBodies, ['{"Name":"Acme"}', '{"Name":"B"}', undefined, undefined, undefined]);
+        assert.strictEqual(httpsStub.firstCall.args[1].headers['Content-Length'], String('{"Name":"Acme"}'.length));
+        assert.strictEqual(httpsStub.getCall(2).args[1].headers['Content-Length'], undefined);
+    });
+
+    test('restCall — invalid JSON body is rejected before the token is fetched', async () => {
+        open();
+        for (const body of ['{not json', 5, {}, 'x'.repeat(1024 * 1024 + 1)]) {
+            await send({ command: 'restCall', url: '/services/data/v60.0/sobjects/Account', method: 'POST', body });
+        }
+        assert.ok(httpsStub.notCalled);
+        assert.ok(execFileStub.notCalled);
+        assert.strictEqual(state.posted.length, 4);
+        state.posted.forEach((m: any) => assert.ok(m.body.error));
+    });
+
+    // ---------------------------------------------------------------- lifecycle
+    test('message listener is owned by the panel and disposed with it (no leak into context subscriptions)', () => {
+        open();
+        assert.ok(state.messageDisposables, 'listener registered with a disposables array');
+        assert.strictEqual(contextSubscriptions.length, 0, 'extension context subscriptions must stay untouched');
+        OrgInfoPanel.currentPanel!.dispose();
+        assert.ok(state.messageDisposable.dispose.calledOnce, 'listener disposed with the panel');
+        assert.strictEqual(state.messageDisposables.length, 0);
+    });
+
+    test('messages posted after the panel was disposed are not sent to the webview', async () => {
+        open();
+        const panel = OrgInfoPanel.currentPanel!;
+        panel.dispose();
+        await send({ command: 'getAccessToken' });
+        assert.strictEqual(state.posted.length, 0);
     });
 
     // ---------------------------------------------------------------- release version

@@ -309,6 +309,29 @@ suite('OrgDataProvider Test Suite', () => {
         const org = new Org(orgInfo, '/tmp');
         assert.equal(provider.getTreeItem(org), org);
     });
+
+    // Regression: removeFromTree(org) used splice(indexOf(org)) which removed the LAST entry when the org was not in the list
+    test('removeFromTree — removes only the matching org, even when given a different object (org info panel)', async () => {
+        const hubInfo = makeOrgInfo({ isDevHub: true, isDefaultDevHubUsername: true, orgId: '00D_HUB', username: 'hub@test.com', alias: 'hub' });
+        const sbxInfo = makeOrgInfo({ orgId: '00D_SBX', username: 'sbx@test.com', alias: 'sbx' });
+        const scratchInfo = makeOrgInfo({ orgId: '00D_SCR', username: 'scratch@test.com', alias: 'scr', devHubOrgId: '00D_HUB', devHubUsername: 'hub@test.com' });
+        cpExecStub.callsFake(execResult({ status: 0, result: { nonScratchOrgs: [hubInfo, sbxInfo], scratchOrgs: [scratchInfo] } }));
+        const provider = new OrgDataProvider('/tmp', '/tmp/ext');
+        await new Promise(r => setTimeout(r, 50));
+        const hub = (await provider.getChildren())[0];
+
+        // a scratch org that is only known through its info object (as sent by the webview), not the tree item
+        await provider.removeFromTree({ username: 'scratch@test.com' } as any);
+        assert.strictEqual((await provider.getChildren()).length, 2, 'top level orgs untouched (previously the last one was removed)');
+        assert.strictEqual((await provider.getChildren(hub)).length, 0, 'scratch org removed from its dev hub');
+
+        await provider.removeFromTree({ username: 'unknown@test.com' } as any);
+        assert.strictEqual((await provider.getChildren()).length, 2, 'unknown org removes nothing');
+
+        await provider.removeFromTree({ username: 'sbx@test.com' } as any);
+        const remaining = await provider.getChildren();
+        assert.deepStrictEqual(remaining.map(o => o.username), ['hub@test.com']);
+    });
 });
 
 suite('Org Class Test Suite', () => {

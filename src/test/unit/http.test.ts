@@ -75,4 +75,26 @@ suite('httpsRequest (unit)', () => {
         fakeRequest(sandbox, (_res, req) => { req.emit('error', new Error('ECONNRESET')); });
         await assert.rejects(httpsRequest(new URL('https://a.salesforce.com/services/data'), { method: 'GET' }), /ECONNRESET/);
     });
+
+    test('sends the body as UTF-8 with a matching Content-Length', async () => {
+        let sent: any;
+        const stub = sandbox.stub(require('https'), 'request').callsFake(((_u: any, _o: any, cb: Function) => {
+            const req: any = new EventEmitter();
+            req.destroy = () => { };
+            req.end = (payload: Buffer) => { sent = payload; const res: any = new EventEmitter(); res.statusCode = 201; cb(res); res.emit('end'); };
+            return req;
+        }) as any);
+        const body = '{"name":"Zoë"}';
+        const result = await httpsRequest(new URL('https://a.salesforce.com/services/data/v60.0/sobjects/Account'), { method: 'POST', headers: { Accept: 'application/json' }, body });
+        assert.strictEqual(result.statusCode, 201);
+        assert.strictEqual(sent.toString('utf8'), body);
+        assert.strictEqual(stub.firstCall.args[1].headers['Content-Length'], String(Buffer.byteLength(body)));
+        assert.strictEqual(stub.firstCall.args[1].headers.Accept, 'application/json');
+    });
+
+    test('without a body no Content-Length header is added', async () => {
+        const stub = fakeRequest(sandbox, (res, _req, cb) => { res.statusCode = 200; cb(res); res.emit('end'); });
+        await httpsRequest(new URL('https://a.salesforce.com/services/data'), { method: 'GET', headers: { Accept: 'x' } });
+        assert.deepStrictEqual(stub.firstCall.args[1].headers, { Accept: 'x' });
+    });
 });

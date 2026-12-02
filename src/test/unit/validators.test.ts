@@ -85,4 +85,17 @@ suite('Validators (unit)', () => {
         assert.ok(!v.isPlainObject('x'));
         assert.ok(!v.isPlainObject(undefined));
     });
+
+    test('validateRestBody — body only for POST/PUT/PATCH, must be valid JSON within 1 MB', () => {
+        assert.deepStrictEqual(v.validateRestBody('POST', '{"a":1}'), { ok: true, body: '{"a":1}' });
+        assert.deepStrictEqual(v.validateRestBody('PATCH', '[1,2]'), { ok: true, body: '[1,2]' });
+        assert.deepStrictEqual(v.validateRestBody('PUT', '  '), { ok: true, body: undefined });
+        assert.deepStrictEqual(v.validateRestBody('POST', undefined), { ok: true, body: undefined });
+        // ignored for methods without a body, even when the (hidden) textarea still holds text
+        assert.deepStrictEqual(v.validateRestBody('GET', '{"a":1}'), { ok: true, body: undefined });
+        assert.deepStrictEqual(v.validateRestBody('DELETE', 'not json'), { ok: true, body: undefined });
+        ['{not json', 'undefined', "{'a':1}", 5, {}, [], '"unterminated'].forEach(b => assert.strictEqual(v.validateRestBody('POST', b).ok, false, String(b)));
+        assert.strictEqual(v.validateRestBody('POST', JSON.stringify({ a: 'x'.repeat(v.REST_BODY_MAX_BYTES) })).ok, false);
+        assert.strictEqual(v.validateRestBody('POST', JSON.stringify({ a: 'é'.repeat(v.REST_BODY_MAX_BYTES / 2) })).ok, false, 'size is measured in bytes');
+    });
 });

@@ -27,7 +27,7 @@ import * as sfcli from './sfcli';
 import { buildCsp, createNonce } from './html';
 import { httpsRequest } from './http';
 import { resolveRestUrl } from './salesforceUrl';
-import { isAllowedHttpMethod, isAllowedQueryFormat, isPlainObject, isSafeAlias, isSafeUsername, parseBoundedInt, validateSoql } from './validators';
+import { isAllowedHttpMethod, isAllowedQueryFormat, isPlainObject, isSafeAlias, isSafeUsername, parseBoundedInt, validateRestBody, validateSoql } from './validators';
 
 const MAX_QUERY_LIMIT = 50000;
 const MAX_RAW_RESPONSE_CHARS = 2000;
@@ -376,7 +376,7 @@ export class OrgInfoPanel {
      * Executes a REST API call against the org and posts the result to the webview.
      * The target is restricted to https://<instance host>/services/...: the OAuth token can not be sent anywhere else.
      *
-     * @param message JSON message from the webview: url (path) and method
+     * @param message JSON message from the webview: url (path), method and, for POST/PUT/PATCH, an optional JSON body
      */
     private async executeRestCall(message: Record<string, unknown>) {
         const fail = (reason: string) => this.post({ command: 'showRestCallResults', body: { error: reason } });
@@ -387,6 +387,11 @@ export class OrgInfoPanel {
         const target = resolveRestUrl(this._orgInfo.instanceUrl, message.url);
         if (!target.ok) {
             fail(target.reason);
+            return;
+        }
+        const requestBody = validateRestBody(message.method, message.body);
+        if (!requestBody.ok) {
+            fail(requestBody.reason);
             return;
         }
         const detail = await this.fetchOrgDetail();
@@ -402,7 +407,8 @@ export class OrgInfoPanel {
                     'Authorization': `OAuth ${detail.result.accessToken}`,
                     'Content-Type': 'application/json; charset=UTF-8',
                     'Accept': 'application/json'
-                }
+                },
+                body: requestBody.body
             });
             const parsed = response.body.trim() === '' ? { statusCode: response.statusCode } : sfcli.parseJsonSafe<any>(response.body);
             if (parsed === undefined) {

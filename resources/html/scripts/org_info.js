@@ -132,7 +132,8 @@ function executeRestCall() {
     document.querySelector('#restResults').appendChild(loader);
     let relativeUrl = document.querySelector("#restCallUrl").value;
     let method = document.querySelector('input[name="restMethod"]:checked').value;
-    vscode.postMessage({command: 'restCall', url: relativeUrl, method: method});
+    let body = document.querySelector('#restBodyTextArea').value;
+    vscode.postMessage({command: 'restCall', url: relativeUrl, method: method, body: body});
 }
 
 function clearRestResults() {
