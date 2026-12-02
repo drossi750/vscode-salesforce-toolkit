@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## 1.5.0
 
 Security hardening (full review: command injection, token exposure, XSS, packaging):
 
