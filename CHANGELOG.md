@@ -1,5 +1,12 @@
 # Change Log
 
+## 1.6.1
+
+* Maintenance release, no functional changes to the extension
+* Removed the unused `nyc` dev dependency (coverage runs through `c8`); this also avoids new `glob`/`minimatch` advisories pulled in by nyc 18
+* Dev dependency and CI updates: `chai-as-promised` 8, `actions/checkout` 7, `actions/setup-node` 6
+* Dependabot ignores `@types/vscode`, which must match the minimum supported VS Code version
+
 ## 1.6.0
 
 * New extension icon: the heart is replaced by two lightning bolts (Marketplace icon and activity bar icon)
