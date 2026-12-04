@@ -1,5 +1,12 @@
 # Change Log
 
+## 1.6.2
+
+* Maintenance release, no functional changes to the extension
+* Fixed the test gate: `npm test`, `npm run coverage`, `release:check` and CI now fail when a test fails (they used to exit 0 even with failing tests); a guard test keeps it that way
+* Dev dependency updates: `webpack-cli` 7, `sinon` 22 (+ `@types/sinon`), `ts-node` 10
+* Two call-order assertions in the tests no longer depend on sinon's `calledBefore`
+
 ## 1.6.1
 
 * Maintenance release, no functional changes to the extension
