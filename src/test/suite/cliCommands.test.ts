@@ -50,11 +50,14 @@ suite('CLI Commands Test Suite', () => {
     test('setScratch — uses the alias, marks it default first and refreshes afterwards', async () => {
         const { setScratch } = require('../../cliCommands');
         const exec = stubCli();
+        const order: string[] = [];
+        provider.setNewDefault.callsFake(async () => { order.push('tree'); });
+        exec.callsFake((...args: any[]) => { order.push('cli'); args.find((a: any) => typeof a === 'function')(null, '{"status":0}', ''); });
+        provider.populateOrgList.callsFake(() => { order.push('refresh'); });
         await setScratch(scratch);
         assert.deepStrictEqual(exec.firstCall.args[1], ['config', 'set', 'target-org=my-scratch']);
-        assert.ok(provider.setNewDefault.calledBefore(exec), 'tree is updated before the CLI call');
         assert.ok(provider.setNewDefault.calledWith(scratch));
-        assert.ok(provider.populateOrgList.calledAfter(exec));
+        assert.deepStrictEqual(order, ['tree', 'cli', 'refresh'], 'tree is updated before the CLI call, refreshed afterwards');
     });
 
     test('setScratch — falls back to the username when there is no alias or the alias is not CLI-safe', async () => {
@@ -212,10 +215,13 @@ suite('CLI Commands Test Suite', () => {
     test('deleteScratch — confirmed: removes from the tree first, then runs the exact argv and refreshes', async () => {
         const { deleteScratch } = require('../../cliCommands');
         const exec = stubCli();
+        const order: string[] = [];
+        provider.removeFromTree.callsFake(async () => { order.push('tree'); });
+        exec.callsFake((...args: any[]) => { order.push('cli'); args.find((a: any) => typeof a === 'function')(null, '{"status":0}', ''); });
         sandbox.stub(vscode.window, 'showWarningMessage').resolves('Delete' as any);
         const info = sandbox.stub(vscode.window, 'showInformationMessage');
         await deleteScratch(scratch);
-        assert.ok(provider.removeFromTree.calledBefore(exec));
+        assert.deepStrictEqual(order, ['tree', 'cli'], 'the tree entry is removed before the CLI call');
         assert.deepStrictEqual(exec.firstCall.args[1], ['org', 'delete', 'scratch', '--target-org', 'scratch@test.com', '-p', '--json']);
         assert.ok(info.calledOnce);
         assert.ok(provider.populateOrgList.calledOnce);

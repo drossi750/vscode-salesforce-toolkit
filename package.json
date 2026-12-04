@@ -201,7 +201,7 @@
 		"compile": "webpack --mode none",
 		"watch": "webpack --mode development --watch",
 		"pretest": "tsc -p ./",
-		"test": "mocha out/test/runtest.js --ui tdd",
+		"test": "node out/test/runtest.js",
 		"test:unit": "tsc -p ./ && mocha out/test/unit/*.test.js --ui tdd",
 		"audit:gate": "npm audit --audit-level=moderate",
 		"check:package": "node scripts/check-package.js",

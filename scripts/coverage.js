@@ -19,7 +19,7 @@ fs.mkdirSync(rawDir, { recursive: true });
 
 run([bin('typescript', 'bin', 'tsc'), '-p', './']);
 // the VS Code test host inherits NODE_V8_COVERAGE, so extension code and webview scripts are both recorded
-run([bin('mocha', 'bin', 'mocha.js'), 'out/test/runtest.js', '--ui', 'tdd'], { NODE_V8_COVERAGE: rawDir });
+run(['out/test/runtest.js'], { NODE_V8_COVERAGE: rawDir });
 
 run([
     bin('c8', 'bin', 'c8.js'), 'report',

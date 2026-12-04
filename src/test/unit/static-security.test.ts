@@ -118,4 +118,10 @@ suite('Static security guard-rails (unit)', () => {
         const ignore = read('.vscodeignore').split('\n').map(l => l.trim());
         ['.kiro/**', '.vscode-test/**', '.nyc_output/**', 'src/**', '*.vsix', '.env', 'node_modules/**'].forEach(e => assert.ok(ignore.includes(e), `${e} missing from .vscodeignore`));
     });
+
+    test('the test scripts propagate failures (the VS Code launcher is run directly, not wrapped in mocha)', () => {
+        const pkg = JSON.parse(read('package.json'));
+        assert.strictEqual(pkg.scripts.test, 'node out/test/runtest.js');
+        assert.ok(!/mocha/.test(read('scripts/coverage.js').split('\n').filter(l => l.includes('runtest')).join('')), 'coverage must run the launcher directly');
+    });
 });
