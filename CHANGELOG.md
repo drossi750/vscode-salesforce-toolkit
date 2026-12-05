@@ -1,5 +1,12 @@
 # Change Log
 
+## 1.6.3
+
+* Maintenance release, no functional changes to the extension
+* Removed 8 unused dev dependencies (`chai`, `@types/chai`, `chai-as-promised`, `chai-subset`, `decache`, `reflect-metadata`, `mocha-multi-reporters`, `ts-node`); the tests use node `assert` and sinon
+* Dev dependency and CI updates: `@types/mocha` 10, `actions/setup-node` 7
+* Dependabot now ignores major TypeScript bumps (TypeScript 7 needs a deliberate migration)
+
 ## 1.6.2
 
 * Maintenance release, no functional changes to the extension
