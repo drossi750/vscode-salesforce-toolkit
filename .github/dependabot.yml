@@ -7,6 +7,9 @@ updates:
     ignore:
       # @types/vscode must match engines.vscode (^1.74.0); newer typings do not compile with the current code (see PR #52)
       - dependency-name: "@types/vscode"
+      # TypeScript 7 is the native compiler rewrite: a deliberate migration, not an automatic bump (see PR #58)
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
