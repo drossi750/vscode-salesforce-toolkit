@@ -10,6 +10,9 @@ updates:
       # TypeScript 7 is the native compiler rewrite: a deliberate migration, not an automatic bump (see PR #58)
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # keep the Node typings at the Node version of the minimum supported VS Code (1.74 runs Node 16)
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

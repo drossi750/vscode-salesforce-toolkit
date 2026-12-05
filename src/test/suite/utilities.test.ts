@@ -19,7 +19,7 @@ suite('Utilities Test Suite', () => {
 
     // TS-UTIL-001 / TS-UTIL-002: Simple and nested variable substitution
     test('Template micro-engine — simple and nested vars', () => {
-        const DomParser = require('dom-parser');
+        const { JSDOM } = require('jsdom');
         const templateFile = path.join(__dirname, '..', '..', '..', 'resources', 'test', 'template.html');
         const varWrapper = {
             var1: 'VAR1_CONTENT',
@@ -29,11 +29,10 @@ suite('Utilities Test Suite', () => {
             }
         };
         const templateContent = utilities.loadFromTemplate(templateFile, varWrapper);
-        const parser = new DomParser();
-        const htmlDoc = parser.parseFromString(templateContent, 'text/html');
-        assert.equal(htmlDoc.getElementById('value1').textContent, varWrapper.var1);
-        assert.equal(htmlDoc.getElementById('value2').textContent, varWrapper.var2.value1);
-        assert.equal(htmlDoc.getElementById('value3').textContent, varWrapper.var2.value2);
+        const htmlDoc = new JSDOM(templateContent).window.document;
+        assert.equal(htmlDoc.getElementById('value1')!.textContent, varWrapper.var1);
+        assert.equal(htmlDoc.getElementById('value2')!.textContent, varWrapper.var2.value1);
+        assert.equal(htmlDoc.getElementById('value3')!.textContent, varWrapper.var2.value2);
     });
 
     // TS-UTIL-004: Template with no variables
